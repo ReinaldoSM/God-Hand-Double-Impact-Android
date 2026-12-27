@@ -1,0 +1,61 @@
+[general]
+# r102.rel (SNR2 DLL, "..\PS2_EE_Release\r102.elf") statically linked at 0x00799080 by
+#   python -I tools/snr2/gen_modules.py r102   (= tools/snr2/snr2.py emit r102 --base 0x799080)
+# and recompiled by 'python -I build.py modules r102' into build/snr2/gen/r102, then packed into
+# generated_modules/r102/ (never generated/). Class 'room': slot heap 0x799000/0xF000 (cRelSys_loadSlot ReadAlloc, ra 0x2BE5A0, redirected from heap D 0x754220).
+# The generated code is valid only at that base (literal PCs/return addresses), checked at link time by
+# src/kamite/function_hooks.cpp (name + base + code sha256).
+# Paths are relative to this file; build.py modules makes them absolute.
+input = "../../build/snr2/out/r102/r102.elf"
+output = "../../build/snr2/gen/r102"
+single_file_output = false
+output_worker_threads = 4
+# 34 routine starts from snr2.py. Authoritative.
+ghidra_output = "../../build/snr2/out/r102/r102_functions.csv"
+ghidra_map_merge = true
+patch_syscalls = false
+patch_cop0 = false
+patch_cache = false
+auto_stub_by_name = false
+direct_tail_calls = false
+skip = []
+stubs = []
+# No runtime relocations: every import resolves to a boot .sndata export at static-link time
+# (r102_runtime_relocations.csv has 0 rows).
+
+# The poisoned villager's clock (func_0079A078, a sleep(1) loop; Dec 7, claude/rate-lab-b.md R1): the room save's word 1 counts to
+# 0x3138 (7 minutes), his HP follows it; at 60 he died after 3:30.
+[[patches.hooks]] # addiu v1,v1,1
+address = "0x0079A13C"
+hook = "km_fps60_countup_v1"
+flag = "fps60"
+replace = true
+
+# Dec 7, claude/rate-lab-b.md R6 / R7: moved once a poll (sleep(1)) with no rate.
+[[patches.conditional]] # om094: 0.1 (ori stays)
+address = "0x00799B4C"
+value = "0x3C013D4C"
+flag = "fps60"
+[[patches.conditional]] # finishes the constant of 0x799B4C (its word unchanged at k = 2)
+address = "0x00799B50"
+value = "0x3421CCCD"
+flag = "fps60"
+k = ["0x3D088889", "0x3CCCCCCD", "0x3CA3D70A", "0x3C888889", "0x3C6A0EA1", "0x3C4CCCCD"]  # k = 3..8: c/k (constant from 0x799B4C)
+[[patches.conditional]] # om094: -20 deg (ori stays)
+address = "0x0079A368"
+value = "0x3C01BE32"
+flag = "fps60"
+[[patches.conditional]] # finishes the constant of 0x79A368 (its word unchanged at k = 2)
+address = "0x0079A36C"
+value = "0x3421B8C2"
+flag = "fps60"
+k = ["0xBDEE4BAD", "0xBDB2B8C2", "0xBD8EFA35", "0xBD6E4BAD", "0xBD4C40DE", "0xBD32B8C2"]  # k = 3..8: c/k (constant from 0x79A368)
+[[patches.conditional]] # om094: 20 deg
+address = "0x0079A448"
+value = "0x3C013E32"
+flag = "fps60"
+[[patches.conditional]] # finishes the constant of 0x79A448 (its word unchanged at k = 2)
+address = "0x0079A44C"
+value = "0x3421B8C2"
+flag = "fps60"
+k = ["0x3DEE4BAD", "0x3DB2B8C2", "0x3D8EFA35", "0x3D6E4BAD", "0x3D4C40DE", "0x3D32B8C2"]  # k = 3..8: c/k (constant from 0x79A448)

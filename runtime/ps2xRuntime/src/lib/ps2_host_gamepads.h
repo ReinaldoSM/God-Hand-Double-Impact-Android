@@ -1,0 +1,95 @@
+#pragma once
+
+#include <string>
+#include <vector>
+
+// Host gamepads and unmapped SDL joysticks behind the "SDL-<n>/<element>" bindings of controls.ini (PCSX2's syntax).
+// With SDL3 (the default) the numbers follow PCSX2 for gamepads; unmapped joysticks take the lowest free number.
+// PS2X_SDL_INPUT=0 (controls.ini [InputSources] SDL = false) reads GLFW's gamepads instead. Everything here runs on
+// the window thread.
+namespace ps2_host_gamepads
+{
+    constexpr int kMaxDevices = 16;
+    constexpr int kRawButtonBase = 64;
+    constexpr int kRawAxisBase = 64;
+    constexpr int kRawHatBase = 512;
+
+    // SDL3's SDL_GamepadButton / SDL_GamepadAxis numbering.
+    enum Button
+    {
+        South,
+        East,
+        West,
+        North,
+        Back,
+        Guide,
+        Start,
+        LeftStick,
+        RightStick,
+        LeftShoulder,
+        RightShoulder,
+        DPadUp,
+        DPadDown,
+        DPadLeft,
+        DPadRight,
+        Misc1,
+        RightPaddle1,
+        LeftPaddle1,
+        RightPaddle2,
+        LeftPaddle2,
+        Touchpad,
+        ButtonCount
+    };
+
+    enum Axis
+    {
+        LeftX,
+        LeftY,
+        RightX,
+        RightY,
+        LeftTrigger,
+        RightTrigger,
+        AxisCount
+    };
+
+    // Opens SDL on the first call, then handles controllers being plugged in and out.
+    void update();
+    [[nodiscard]] bool connected(int device);
+    [[nodiscard]] bool button(int device, Button button);
+    // Whether the controller reports that button at all (SDL3: SDL_GamepadHasButton; the back paddles of an Elite, a
+    // DualSense Edge, a Steam pad). GLFW: only the standard buttons.
+    [[nodiscard]] bool hasButton(int device, Button button);
+    // Buttons, axes and hats on SDL joysticks without a gamepad mapping.
+    [[nodiscard]] int rawButtonCount(int device);
+    [[nodiscard]] bool rawButton(int device, int button);
+    [[nodiscard]] int rawAxisCount(int device);
+    [[nodiscard]] float rawAxis(int device, int axis);
+    [[nodiscard]] int rawHatCount(int device);
+    [[nodiscard]] bool rawHat(int device, int hat, unsigned char direction);
+    // Sticks -1..1 (down and right positive), triggers 0..1.
+    [[nodiscard]] float axis(int device, Axis axis);
+    // A finger on the controller's touchpad (SDL3 only; the last touchpad, the right one on a pad with two): true and
+    // its place (0..1, right and down positive) while one is down; false without SDL, a touchpad or a finger.
+    [[nodiscard]] bool touchpad(int device, float &x, float &y);
+    // 0..1 each (large = low frequency motor); sent when it changes and refreshed while it runs.
+    void setRumble(int device, float large, float small);
+
+    struct DeviceInfo
+    {
+        int device = -1;
+        std::string name;
+    };
+    [[nodiscard]] std::vector<DeviceInfo> devices();
+
+    // The button art a controller's name points to (button prompts; GLFW gives no controller type, only the name).
+    // Unknown: not connected, or the name says neither.
+    enum class Style
+    {
+        Unknown,
+        Xbox,
+        PlayStation,
+        Nintendo, // Switch Pro, Joy-Cons, Switch-style pads: positional buttons, Nintendo's letters
+        Steam     // Steam Deck, Steam Controller
+    };
+    [[nodiscard]] Style style(int device);
+}

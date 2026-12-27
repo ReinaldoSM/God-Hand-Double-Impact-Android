@@ -1,0 +1,157 @@
+[general]
+# McPort.rel (SNR2 DLL, "..\PS2_EE_Release\McPort.elf") statically linked at 0x007C0080 by
+#   python -I tools/snr2/gen_modules.py mcport   (= tools/snr2/snr2.py emit mcport --base 0x7c0080)
+# and recompiled by 'python -I build.py modules mcport' into build/snr2/gen/mcport, then packed into
+# generated_modules/mcport/ (never generated/). 0x007C0080 = first allocation in the McPort slot heap 0x7C0000/0x20000,
+# where src/kamite/function_hooks.cpp redirects every cMc_DllLoad read (ra 0x2AE540, heap C 0x754230; round 8; it was
+# 0x01110080, the boot-time heap C base, before). The generated code is valid only at that base (literal PCs/return addresses), checked at link time by
+# src/kamite/function_hooks.cpp (name + base + code sha256).
+# Paths are relative to this file; build.py modules makes them absolute.
+input = "../../build/snr2/out/mcport/mcport.elf"
+output = "../../build/snr2/gen/mcport"
+single_file_output = false
+output_worker_threads = 4
+# 362 routine starts from snr2.py (exports, weak, j26 targets, hi/lo code pointers, 2 w32 pointers). Authoritative.
+ghidra_output = "../../build/snr2/out/mcport/mcport_functions.csv"
+ghidra_map_merge = true
+patch_syscalls = false
+patch_cop0 = false
+patch_cache = false
+auto_stub_by_name = false
+direct_tail_calls = false
+skip = []
+stubs = []
+# No runtime relocations: every McPort import resolves to a boot .sndata export at static-link time
+# (mcport_runtime_relocations.csv has 0 rows).
+
+# 60 FPS, the memory-card screens (Nov 19; the title's Load Game, the save points, the boot check). Each screen's main
+# loop runs its mode, then cMcSys::Sleep(1) (one move + draw, a cTaskWork_sleep(1) poll): once a frame, 60 a second
+# at 60 FPS. claude/framerate-sheet.md, "Menus in the room DLLs".
+# The cursor arrows' bob (cMcSys::CursorAnim, every frame): y -/+ 0.5 a frame (f20), wrapping 81 -> 75 / 336 -> 343.
+[[patches.conditional]]
+address = "0x007C7970"
+value = "0x3C013E80"
+flag = "fps60"
+k = ["0x3E2AAAAB", "0x3E000000", "0x3DCCCCCD", "0x3DAAAAAB", "0x3D924925", "0x3D800000"]  # k = 3..8: c/k (constant from 0x7C7970)
+
+# cMcSys::FilterAnim: the dimming filter's alpha (entry 13 +0x4F) +-3 a frame between 0 and 18: split 2 / 1 (immSplit),
+# the same ends.
+[[patches.hooks]]
+address = "0x007C7A8C"
+hook = "km_fps60_mc_filter_up"
+flag = "fps60"
+replace = true
+
+[[patches.hooks]]
+address = "0x007C7AA0"
+hook = "km_fps60_mc_filter_down"
+flag = "fps60"
+replace = true
+
+# The progress bars. Time mode (cMcSys::setProgressTime(frames), +1/frames a call): 20 frames while a save is read, 160
+# while a card is formatted (the waits below match them), so 40 / 320 vblanks. Save mode (setProgressSave): the bar
+# moves (the stage's share - where it is) / the stage's weight in frames (80, 100, 100, 100, 30, 80) a call.
+[[patches.conditional]]
+address = "0x007C7504"
+value = "0x3C014220"
+flag = "fps60"
+k = ["0x42700000", "0x42A00000", "0x42C80000", "0x42F00000", "0x430C0000", "0x43200000"]  # k = 3..8: c k (constant from 0x7C7504)
+
+[[patches.conditional]]
+address = "0x007C7534"
+value = "0x3C0143A0"
+flag = "fps60"
+k = ["0x43F00000", "0x44200000", "0x44480000", "0x44700000", "0x448C0000", "0x44A00000"]  # k = 3..8: c k (constant from 0x7C7534)
+
+[[patches.hooks]]
+address = "0x007C7C30"
+hook = "km_fps60_mc_progress_step"
+flag = "fps60"
+replace = true
+
+# +0xE8 counts the frames a step has run (family 1; nothing counts it down but the complete screens below): cMcBoot's
+# Control (the boot check: Sleep(30 - +0xE8), at least 30 frames of "Checking"), cMcLoad::readFile (at least 20 frames,
+# with the 20-frame bar), cMcSave::slotCheck, cMcSave::formatProc (at least 160 frames, with the 160-frame bar).
+[[patches.hooks]]
+address = "0x007C0400"
+hook = "km_fps60_countup_self"
+flag = "fps60"
+replace = true
+
+[[patches.hooks]]
+address = "0x007C27A4"
+hook = "km_fps60_countup_a0v0"
+flag = "fps60"
+replace = true
+
+[[patches.hooks]]
+address = "0x007C4168"
+hook = "km_fps60_countup_self"
+flag = "fps60"
+replace = true
+
+[[patches.hooks]]
+address = "0x007C4DC8"
+hook = "km_fps60_countup_a0v0"
+flag = "fps60"
+replace = true
+
+# The "complete" messages: +0xE8 = 90 counted down, input taken below 80, gone at 0 (cMcLoad::complete, cMcSave::complete),
+# and the format's (cMcSave::formatComplete). The loads before the delay-slot decrements (countdownLoadExact).
+[[patches.hooks]]
+address = "0x007C2A6C"
+hook = "km_fps60_mc_wait_s1_e8_a1"
+flag = "fps60"
+replace = true
+
+[[patches.hooks]]
+address = "0x007C6520"
+hook = "km_fps60_mc_wait_s1_e8_a1"
+flag = "fps60"
+replace = true
+
+[[patches.hooks]]
+address = "0x007C5148"
+hook = "km_fps60_mc_wait_s1_e8_v0"
+flag = "fps60"
+replace = true
+
+# cMcSys::Sleep(n): n frames of move + draw. Sleep(1) is the screens' frame and stays one vblank; the boot check's
+# Sleep(30 - +0xE8) lasts twice the vblanks.
+[[patches.hooks]]
+address = "0x007C8B54"
+hook = "km_fps60_mc_sleep"
+flag = "fps60"
+replace = true
+
+# Mouse on the memory card screens (src/kamite/menu_screens.cpp; claude/menu-mouse.md "Load / save"; K, Nov 29). At each
+# entry (the first instruction, addiu sp), with this in a0. Off while a test case records or replays (they touch nothing).
+#   0x7C2130  cMcLoad::loadMenu: the file list (rows, the scroll arrows)
+#   0x7C51A0  cMcSave::saveMenu: the same list
+#   0x7C7E88  cMcSys::setChoise (a1 = the window): every card question's Yes / No
+#   0x7C29E8  cMcLoad::complete / 0x7C6458 cMcSave::complete: "Load / Save Completed", skipped by OK / cancel once the
+#             timer +0xE8 (90) is under 0x50 (0x7C2A88 / 0x7C653C): a click anywhere is OK (K, Nov 29)
+[[patches.hooks]]
+address = "0x007C2130"
+hook = "km_menu_mc_list"
+flag = "menu_mouse"
+
+[[patches.hooks]]
+address = "0x007C51A0"
+hook = "km_menu_mc_list"
+flag = "menu_mouse"
+
+[[patches.hooks]]
+address = "0x007C7E88"
+hook = "km_menu_mc_choice"
+flag = "menu_mouse"
+
+[[patches.hooks]]
+address = "0x007C29E8"
+hook = "km_menu_mc_done"
+flag = "menu_mouse"
+
+[[patches.hooks]]
+address = "0x007C6458"
+hook = "km_menu_mc_done"
+flag = "menu_mouse"

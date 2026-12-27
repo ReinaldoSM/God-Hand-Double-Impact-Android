@@ -1,0 +1,1724 @@
+// Style presets, stage 1. See style_presets.h.
+#include "kamite/menu_buttons.h"
+#include "kamite/style_presets.h"
+#include "kamite/olivia_player.h"
+#include "kamite/gene_costume.h"
+#include "ps2_host_input.h"
+#include "kamite/style_pose.h"
+#include "kamite/style_sfx.h"
+#include "kamite/hud_layout.h"
+
+#include "kamite/buck_breaker.h"
+#include "kamite/debug_tools.h"
+#include "kamite/function_hooks.h"
+#include "kamite/game_layout.h"
+#include "kamite/ini_file.h"
+#include "kamite/log.h"
+#include "runtime/ps2_game_menu.h"
+#include "runtime/ps2_pnach.h"
+#include "ps2_runtime.h"
+#include "ps2_runtime_macros.h"
+#include "runtime/ee_scheduler.h"
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cstddef>
+#include <cctype>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <initializer_list>
+#include <mutex>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "runtime/ps2_ui.h"
+
+namespace kamite::style_presets
+{
+    namespace
+    {
+        constexpr uint32_t kCoreSave = 0x569B70u;   // cCoreSave D_00569B70: { cCoreSaveData *data; }
+        namespace ent = game::IDBaseEnt;
+        namespace work = game::GameWork;
+        constexpr uint32_t kSkills = game::CoreSaveData::kSkill;       // char skill[0x80]: -1 = not owned
+        constexpr uint32_t kCombos = game::CoreSaveData::kCombo;       // cCoreSaveCombo combo[6]
+        constexpr uint32_t kSetBytes = game::CoreSaveData::kComboSize; // int id[6]; char lv[6]; char pad[2]; int max;
+        constexpr uint32_t kSaveSize = game::CoreSaveData::kSize;
+        constexpr int kSets = 6, kSlots = 6, kStyles = 4;
+        constexpr uint32_t kComboBytes = kSetBytes * kSets;
+        // The Techniques screen (research of Oct 25, SLUS_215.03): sub screen kind 1, cSubScrWaza, registered at
+        // cSubScr+0x310 (D_003BD930 -> 0x566E50, so 0x567160). +0x5A its state: 0 browsing the slots, 1 the move picker
+        // open, 2 leaving. +0x25C the cursor row (s8, -1 = RETURN), +0x284 the column (0 the square chain). Its input
+        // (0x16DF38) never tests triangle; it re-reads combo[] every frame (0x16C730), so a load shows at once.
+        constexpr uint32_t kSubScrPointer = game::SubScr::kPointer;
+        constexpr int32_t kTechniquesKind = 1;
+        constexpr uint32_t kWazaOffset = 0x310u, kWazaState = 0x5Au, kWazaCursor = 0x25Cu, kWazaColumn = 0x284u;
+
+        const char *const kSetNames[kSets] = {"Square chain", "Triangle", "Cross", "Down+Square", "Down+Triangle", "Down+Cross"};
+        // The game's move names by id (the Cheat Engine table's movelist.txt, as the Techniques screen names them).
+        const char *const kMoveNames[] = {
+            "Left Jab 1",
+            "Left Jab 2",
+            "Left Jab 3",
+            "Mach Speed Jab 1",
+            "Straight 1",
+            "Straight 2",
+            "Straight 3",
+            "Long Straight 1",
+            "Long Straight 2",
+            "Long Straight 3",
+            "Left Hook 1",
+            "Left Hook 2",
+            "Left Hook 3",
+            "Uppercut 1",
+            "Uppercut 2",
+            "Uppercut 3",
+            "Chop",
+            "Elbow Spin 1",
+            "Elbow Spin 2",
+            "Elbow Spin 3",
+            "Pay Up",
+            "Really Pay Up",
+            "Pay Up NOW!",
+            "Pimp Hand",
+            "Pimp Smack",
+            "Godly Smack",
+            "Low Kick",
+            "Low Kick 2",
+            "Godly Low Kick",
+            "Right Roundhouse 1",
+            "Right Roundhouse 2",
+            "Right Roundhouse 3",
+            "Left Roundhouse",
+            "Spinning Backfist",
+            "Backfist Strike 1",
+            "Double Spin Kick",
+            "Mule Kick",
+            "High Side Kick 1",
+            "Rolling Sobat",
+            "Hayamaker 1",
+            "High Kick",
+            "Knee Strike",
+            "High Snap Kick",
+            "Triple Side Kick",
+            "Flying Triple",
+            "Step Back Kick",
+            "Fist of Justice",
+            "Reverse Sweep",
+            "Back Roundhouse",
+            "Spinning Sobat",
+            "Somersault",
+            "One-Two Punch",
+            "Barrel Roll Kick",
+            "Expert Sobat",
+            "Dashing Sobat",
+            "Hand Plant Kick",
+            "High Cross Kick",
+            "Flying Knee",
+            "Elbow Vortex",
+            "Forearm Smash 1",
+            "Palm Smash",
+            "Reverse Hell Kick",
+            "Double Snap Kick",
+            "Sugar Gene Combo",
+            "Floating Butterfly",
+            "Stinging Bee",
+            "Punch Rush",
+            "Chin Music",
+            "Invincible Fist",
+            "Right High Knee",
+            "Drunken Twist",
+            "Drunken Fist 1",
+            "Drunken Sweep",
+            "Toe Touch Kick",
+            "Drunken Fall",
+            "Heel Drop",
+            "Side Swipe",
+            "Chin Rocker",
+            "Rocket Uppercut",
+            "Overhead Blow",
+            "Stomping Fist",
+            "Right Twister",
+            "Left Twister",
+            "Half Moon Kick",
+            "Guard Breaker 1",
+            "Charged Punch 1",
+            "Short Uppercut 1",
+            "Short Uppercut 2",
+            "Short Uppercut 3",
+            "Right Hook 1",
+            "Right Hook 2",
+            "Right Hook 3",
+            "Granny Smacker",
+            "Yes Man Kablaam",
+            "Jab of God",
+            "Godly Straight",
+            "God Hook",
+            "God Uppercut",
+            "Godly Chop",
+            "Fist of God",
+            "High Side Kick 2",
+            "High Side Kick 3",
+            "Mach Speed Jab 2",
+            "Forearm Smash 2",
+            "Hayamaker 2",
+            "Hayamaker of God",
+            "Guard Break 2",
+            "God Breaker",
+            "Backfist Strike 2",
+            "Drunken Fist 2",
+            "Charged Punch 2",
+            "Charged Punch 3",
+            "Charged Punch 4",
+            "God Charged Punch"
+        };
+        constexpr int kMoveCount = static_cast<int>(sizeof(kMoveNames) / sizeof(kMoveNames[0]));
+
+        struct Combo
+        {
+            int32_t id[kSlots];
+            int8_t lv[kSlots];
+            uint8_t pad[2];
+            int32_t max;
+        };
+        static_assert(sizeof(Combo) == kSetBytes, "cCoreSaveCombo is 0x24 bytes");
+
+        // ---- the styles in the save data ----
+        // cCoreSaveData is 0x14A0 bytes; no game code reads or writes past +0xBC3 (the highest field, Olivia's costume,
+        // oliviaCostumeNo, is the word at +0xBC0): only the new game's memset (cCoreSave_systemInit 0x1F9848, so a new game starts with no styles)
+        // and the whole-record copies (the checkpoint slot, the memory card) touch the rest. The styles live at +0xC00,
+        // with a magic and a checksum so a cleared record or one from another tool reads as "no styles".
+        // The checkpoint slot (*(u32 *)0x3C264C, a whole copy of the record taken at every room change and put back on
+        // Continue) gets every change too, so a Continue does not take the styles back to the last checkpoint.
+        // (writeStore: also after a move was gained since the checkpoint.)
+        constexpr uint32_t kStoreOffset = 0xC00u;
+        constexpr uint32_t kCheckpointPointer = 0x3C264Cu;
+        constexpr uint32_t kStoreMagic = 0x54534D4Bu; // "KMST"
+        constexpr uint8_t kStoreVersion = 2u;
+        constexpr uint8_t kNoStyle = 0xFFu;
+        constexpr uint8_t kNoneKept = 1u; // Store::flags: `none` holds the None moves (kept while a style is on)
+        // Store::flags bits 4..6: the style that was on when Moveset Presets went off (1..4 = S..Y), put back when it is
+        // switched on again (K, Nov 13). Older builds read only kNoneKept.
+        constexpr uint8_t kParkedShift = 4u, kParkedMask = 0x70u;
+        // Version 2 (Nov 7, K): Style None = the game's own moves, the default; L2 / R2 on the Techniques screen cycle
+        // None, S, E, X, Y; edits save to the style on show; a style first visited copies the equipped moves. While a
+        // style is on, the None moves wait in `none`.
+        struct Store
+        {
+            uint32_t magic;
+            uint8_t version;
+            uint8_t used;   // bit n: style n filled
+            uint8_t active; // the style on (its moves are the equipped ones), kNoStyle = None (styles off)
+            uint8_t flags;  // kNoneKept
+            Combo styles[kStyles][kSets];
+            Combo none[kSets];
+            uint32_t checksum;
+        };
+        static_assert(sizeof(Store) == 8u + (kStyles + 1) * kComboBytes + 4u, "Store layout");
+        // Version 1 (Oct 25 .. Nov 7): no None; `active` = the style loaded or saved last.
+        struct StoreV1
+        {
+            uint32_t magic;
+            uint8_t version;
+            uint8_t used;
+            uint8_t active;
+            uint8_t reserved;
+            Combo styles[kStyles][kSets];
+            uint32_t checksum;
+        };
+        static_assert(kStoreOffset >= game::CoreSaveData::kUsedEnd, "Store clear of the game's fields");
+        static_assert(kStoreOffset + sizeof(Store) <= kSaveSize, "Store fits in cCoreSaveData");
+
+        template <typename T> uint32_t checksumOf(const T &store)
+        {
+            const uint8_t *bytes = reinterpret_cast<const uint8_t *>(&store);
+            uint32_t sum = 0x9E3779B9u;
+            for (size_t i = 0; i < offsetof(T, checksum); ++i)
+                sum = (sum ^ bytes[i]) * 0x01000193u;
+            return sum;
+        }
+
+        // ---- the screen and the moment (EE thread, each vblank) -> the pad filter (window thread) ----
+        enum Moment : int
+        {
+            Elsewhere,  // title, menus, cutscenes, minigames...
+            Play,       // Gene in a stage under the player's control: a d-pad tap loads a style
+            Techniques, // the Techniques screen, browsing the slots: L2 / R2 cycle the styles
+        };
+        std::atomic<int> g_moment{Elsewhere};
+
+        struct Snapshot
+        {
+            bool valid = false;
+            uint32_t data = 0u;
+            Combo combos[kSets] = {};
+            Store store = {};
+            bool storeValid = false;
+        };
+
+        uint8_t *g_ram = nullptr;
+        char g_letters[kStyles + 1] = "SEXY";
+        // The styles' letters: Olivia's BRAT (K, Dec 12) once she is the player (olivia_player installs after us and
+        // can fall back to Gene), else g_letters (Xavier's LIFE from install).
+        const char *letters() { return olivia_player::active() ? "BRAT" : g_letters; }
+        std::mutex g_mutex; // the snapshot and the status (EE thread writes, the F2 tab reads)
+        Snapshot g_snapshot;
+        std::string g_status;
+        // Pad filter / F2 -> EE thread: 1..5 pick None, S..Y (F2); 11..14 in play, the d-pad's style; 21 / 22 the
+        // Techniques screen's R2 / L2 (next / previous, wrapping).
+        std::atomic<int> g_request{0};
+        // The keyboard is the device in use (set each vblank, so a frame's text and glyph placement agree): the HUD's
+        // letters are the line "S E X Y" above the level meter as before Nov 10 (K, Nov 16: round the minimap with the
+        // keys beside them looked bad), round the minimap with a controller; the Techniques screen's hint reads
+        // "[0]-[4] Style" (no keys beside the Style row's letters either, K).
+        std::atomic<bool> g_numbered{false};
+        std::atomic<bool> g_cycleSound{false}; // a cycle on the Techniques screen: it plays its cursor sound
+        // The HUD's blink after a swap in play: which style and when. Host milliseconds, not frame-hook
+        // ticks: the hook runs once a game frame, so a tick count made the blinking last twice as long at 30 fps
+        // (Thinso, Oct 27: "saving a style takes twice as long on 30fps").
+        std::atomic<int> g_lastStyle{-1};
+        std::atomic<bool> g_enabled{false};  // [Game] StyleSwitching (Moveset Presets), switched live (K, Nov 13)
+        std::atomic<bool> g_signalOn{false}; // [Game] StyleSignal (Signal Style Switch)
+        std::atomic<int> g_signal{0};   // a switch in play to signal: 1..4 = S..Y (onVblank -> onGeneUpdate)
+        std::atomic<bool> g_switchedInPlay{false}; // a d-pad switch in play (onVblank -> onGeneUpdate: the chain window)
+        std::atomic<int64_t> g_lastActionMs{-100000};
+        uint32_t g_vblanks = 0u; // frame-hook ticks (the snapshot refresh)
+        constexpr int64_t kFlashMs = 667;  // 40 ticks at 60
+        constexpr int64_t kBlinkMs = 133;  // 8 ticks at 60
+
+        int64_t steadyMs()
+        {
+            using namespace std::chrono;
+            return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+        }
+
+        uint32_t rd32(uint32_t address)
+        {
+            uint32_t v;
+            std::memcpy(&v, g_ram + (address & PS2_RAM_MASK), sizeof(v));
+            return v;
+        }
+
+        bool validPointer(uint32_t p, uint32_t room = 0x100u)
+        {
+            return p >= 0x100000u && p < PS2_RDRAM_SIZE - room;
+        }
+
+        uint32_t dataPointer()
+        {
+            const uint32_t data = rd32(kCoreSave);
+            return validPointer(data, kSaveSize) ? data : 0u;
+        }
+
+        std::string moveName(int32_t id)
+        {
+            if (id >= 0 && id < kMoveCount)
+                return kMoveNames[id];
+            char text[16];
+            std::snprintf(text, sizeof(text), "#%d", id);
+            return text;
+        }
+
+        std::string describe(const Combo &combo)
+        {
+            const int n = combo.max < 0 ? 0 : combo.max > kSlots ? kSlots : combo.max;
+            if (n == 0)
+                return "(empty)";
+            std::string text;
+            for (int i = 0; i < n; ++i)
+                text += (i ? ", " : "") + moveName(combo.id[i]);
+            return text;
+        }
+
+        void read(uint32_t data, Combo (&out)[kSets])
+        {
+            std::memcpy(out, g_ram + data + kCombos, kComboBytes);
+        }
+
+        bool equipped(uint32_t data, const Combo (&style)[kSets]);
+
+        // The record's styles: false (store cleared: None, no styles) when there are none yet or the bytes are not
+        // ours. A version 1 record is converted (*converted set: write it back): None = the moves equipped now (K, Nov
+        // 7), the last style loaded stays on when the equipped moves are still its own, else None.
+        bool readStore(uint32_t data, Store &store, bool *converted = nullptr)
+        {
+            std::memcpy(&store, g_ram + data + kStoreOffset, sizeof(Store));
+            if (store.magic == kStoreMagic && store.version == kStoreVersion && store.checksum == checksumOf(store))
+                return true;
+            StoreV1 old{};
+            std::memcpy(&old, g_ram + data + kStoreOffset, sizeof(StoreV1));
+            const bool wasV1 = old.magic == kStoreMagic && old.version == 1u && old.checksum == checksumOf(old);
+            store = Store{};
+            store.magic = kStoreMagic;
+            store.version = kStoreVersion;
+            store.active = kNoStyle;
+            if (!wasV1)
+                return false;
+            store.used = static_cast<uint8_t>(old.used & 0x0Fu);
+            std::memcpy(store.styles, old.styles, sizeof(store.styles));
+            read(data, store.none);
+            store.flags = kNoneKept;
+            if (old.active < kStyles && (store.used & (1u << old.active)) && equipped(data, store.styles[old.active]))
+                store.active = old.active;
+            if (converted)
+                *converted = true;
+            return true;
+        }
+
+        // The checkpoint slot when it holds this game's record (every move it owns is owned now), else 0.
+        uint32_t checkpointOf(uint32_t data)
+        {
+            const uint32_t checkpoint = rd32(kCheckpointPointer);
+            if (!validPointer(checkpoint, kSaveSize) || checkpoint == data)
+                return 0u;
+            const int8_t *was = reinterpret_cast<const int8_t *>(g_ram + checkpoint + kSkills);
+            const int8_t *now = reinterpret_cast<const int8_t *>(g_ram + data + kSkills);
+            for (int id = 0; id < 0x80; ++id)
+                if (was[id] >= 0 && now[id] < 0)
+                    return 0u;
+            return checkpoint;
+        }
+
+        void writeStore(uint32_t data, Store &store)
+        {
+            store.checksum = checksumOf(store);
+            std::memcpy(g_ram + data + kStoreOffset, &store, sizeof(Store));
+            // The checkpoint slot: the same record (its save pointer is the live one's copy), refreshed at every room
+            // change and put back on Continue. Only when it holds this game's record: every move it owns is owned now
+            // (moves are only ever gained), so a stale slot from the title is left. It was "the same skills": a move
+            // bought or won since the room change left the styles out of the slot and a death took them back to the
+            // room's start (T2, Nov 4). After such a Continue the styles keep the new move; a load leaves it out while
+            // the save does not own it (as for any unowned move), the rest of the style stays.
+            if (const uint32_t checkpoint = checkpointOf(data))
+                std::memcpy(g_ram + checkpoint + kStoreOffset, &store, sizeof(Store));
+        }
+
+        // A move the save can equip: owned (skill[id] >= 0), or any move while F2 > Debug "Every technique owned"
+        // (DBG_WAZA_FULL_OPEN) is on. Read from the F2 switch itself, not from the GameWork DBG word: debug_tools sets
+        // the word at the frame start, and in play it reads clear at this vblank hook (K's log, Oct 31: every save of a
+        // style with debug moves was followed by "every technique off" on leaving the Techniques screen, and loads left
+        // the moves out). Ids past the game's move table (0..0x71) never.
+        bool everyTechnique() { return debug_tools::wazaFullOpen(); }
+
+        bool equippable(const int8_t *skill, int32_t id, bool everyMove)
+        {
+            return id >= 0 && id < kMoveCount && (everyMove || skill[id] >= 0);
+        }
+
+        // The game has no empty single slot (issue #51, "stuck on Left Jab 1"; SLUS_215.03): cCoreSave_getCombo
+        // 0x1FB6C8 gives move 0 (Left Jab 1) for a slot at or past the set's max, ComboObj_startNext 0x126918 then
+        // plays it, and the Techniques picker sets a single slot with setCombo(set, 0, id) alone (0x16ED10), never its
+        // max (only the square chain's, 0x16EC94), so a set at max 0 shows and plays Left Jab 1 for good. Every
+        // single set starts at max 1 (cCoreSave_initCombos 0x1FBB50); these are its starting moves (sets 1..5).
+        constexpr int32_t kStartMoves[kSets] = {-1, 0x1D, 0x25, 0x54, 0x55, 0x34};
+
+        bool inSets(const Combo (&sets)[kSets], int32_t id)
+        {
+            for (int s = 0; s < kSets; ++s)
+                for (int i = 0; i < sets[s].max && i < kSlots; ++i)
+                    if (sets[s].id[i] == id)
+                        return true;
+            return false;
+        }
+
+        // The move for single set `s` of `sets` when it is left without one: `first` if not -1, then its starting
+        // move, then the first move the save can equip, each only if the save can equip it and no set has it (the
+        // picker swaps a move already set, 0x16EAF0, so the game never has one twice); with every one in use, the
+        // first of them the save can equip. -1: none.
+        int32_t singleFallback(const Combo (&sets)[kSets], int s, int32_t first, const int8_t *skill, bool everyMove)
+        {
+            const int32_t tries[] = {first, kStartMoves[s]};
+            for (const int32_t id : tries)
+                if (equippable(skill, id, everyMove) && !inSets(sets, id))
+                    return id;
+            for (int32_t id = 0; id < kMoveCount; ++id)
+                if (equippable(skill, id, everyMove) && !inSets(sets, id))
+                    return id;
+            for (const int32_t id : tries)
+                if (equippable(skill, id, everyMove))
+                    return id;
+            for (int32_t id = 0; id < kMoveCount; ++id)
+                if (equippable(skill, id, everyMove))
+                    return id;
+            return -1;
+        }
+
+        // `sets`' single sets at max 0 get singleFallback's move (`fromFirst`: id[0] tried first). Returns how many.
+        int fillSingles(Combo (&sets)[kSets], const int8_t *skill, bool everyMove, bool fromFirst)
+        {
+            int filled = 0;
+            for (int s = 1; s < kSets; ++s)
+            {
+                if (sets[s].max >= 1)
+                    continue;
+                const int32_t id = singleFallback(sets, s, fromFirst ? sets[s].id[0] : -1, skill, everyMove);
+                if (id < 0)
+                    continue;
+                sets[s].id[0] = id;
+                sets[s].lv[0] = 0;
+                sets[s].max = 1;
+                ++filled;
+            }
+            return filled;
+        }
+
+        // The moves of `from` the save can equip, in order (the chain closes up); a single slot left without one
+        // gets singleFallback's. Returns how many moves were left out plus the empty single slots filled (records
+        // stripped by builds before the fix have them).
+        int keepEquippable(const Combo (&from)[kSets], Combo (&to)[kSets], const int8_t *skill, bool everyMove)
+        {
+            int changed = 0;
+            Combo kept[kSets] = {};
+            bool empty[kSets] = {};
+            for (int s = 0; s < kSets; ++s)
+            {
+                const Combo &f = from[s];
+                Combo &t = kept[s];
+                const int n = f.max < 0 ? 0 : f.max > kSlots ? kSlots : f.max;
+                int out = 0;
+                for (int i = 0; i < n; ++i)
+                {
+                    const int32_t id = f.id[i];
+                    if (!equippable(skill, id, everyMove))
+                    {
+                        ++changed;
+                        continue;
+                    }
+                    t.id[out] = id;
+                    t.lv[out] = f.lv[i];
+                    ++out;
+                }
+                t.max = out;
+                empty[s] = n == 0;
+            }
+            fillSingles(kept, skill, everyMove, false);
+            for (int s = 1; s < kSets; ++s)
+                if (empty[s] && kept[s].max == 1)
+                    ++changed;
+            std::memcpy(to, kept, sizeof(kept));
+            return changed;
+        }
+
+        // The equipped sets: a single set at max 0 (left so by builds before the fix of issue #51, with Moveset
+        // Presets on) gets a move: its id[0] (the picker's last pick there) first. Run also with Moveset Presets
+        // off: only those builds made such a set.
+        void fillSingleSlots(uint32_t data, const int8_t *skill)
+        {
+            Combo now[kSets];
+            read(data, now);
+            if (fillSingles(now, skill, everyTechnique(), true) == 0)
+                return;
+            std::memcpy(g_ram + data + kCombos, now, kComboBytes);
+            KM_INFO(Game, "styles: single slot(s) without a move (an older build's load) given one: " << describe(now[1]) << " / "
+                          << describe(now[2]) << " / " << describe(now[3]) << " / " << describe(now[4]) << " / " << describe(now[5]));
+        }
+
+        const int8_t *skillsOf(uint32_t data) { return reinterpret_cast<const int8_t *>(g_ram + data + kSkills); }
+
+        // Load: the style's moves the save can equip.
+        int load(uint32_t data, const Combo (&style)[kSets])
+        {
+            Combo combos[kSets] = {};
+            const int skipped = keepEquippable(style, combos, skillsOf(data), everyTechnique());
+            std::memcpy(g_ram + data + kCombos, combos, kComboBytes);
+            return skipped;
+        }
+
+        // "Every technique owned" off: the saved styles lose the moves the save does not own (K, Oct 31: debug moves
+        // count as owned only while the switch is on). Returns how many came out.
+        int stripStyles(uint32_t data, Store &store)
+        {
+            int removed = 0;
+            for (int slot = 0; slot < kStyles; ++slot)
+                if (store.used & (1u << slot))
+                    removed += keepEquippable(store.styles[slot], store.styles[slot], skillsOf(data), false);
+            if (store.flags & kNoneKept)
+                removed += keepEquippable(store.none, store.none, skillsOf(data), false);
+            return removed;
+        }
+
+        uint32_t wazaScreen(uint32_t subScr) { return subScr + kWazaOffset; }
+
+        bool techniquesBrowsing(uint32_t subScr, bool subScreenOpen)
+        {
+            return subScreenOpen && static_cast<int32_t>(rd32(subScr + game::SubScr::kKind)) == kTechniquesKind &&
+                   g_ram[(wazaScreen(subScr) + kWazaState) & PS2_RAM_MASK] == 0u;
+        }
+
+        // Gene in a stage under the player's control (research of Oct 25, SLUS_215.03; addresses in the game work block
+        // 0x7474A0): a player (Getplayer's 0x747A94), no sub screen open, Gene not ignoring input or the game frozen
+        // (0x747A78 bits 31/30: sub screens, movies, events), no scripted "soft event" (0x747A84 bit 0x40: the casino
+        // slots, the dog race), Gene not suspended (+0x250 bit 0x8000) and in his normal mode (+0x2F4 == 0; 5 is the
+        // sub-screen mode: state table 0x3BD0B8 entry 5, 0x10B780, the decomp's StepPlayerSubscreenMode_10B780, plays the
+        // Techniques screen's move demo; 6 the cannon), no tutorial pop-up. Mid-attack counts: the next move of a chain comes from
+        // the new set (ComboObj_startNext 0x126918 reads combo[] only when a move starts; a chain shorter than the hit
+        // reached starts over).
+        bool inPlay(uint32_t subScr, bool subScreenOpen)
+        {
+            if (subScreenOpen || !validPointer(subScr) || static_cast<int16_t>(rd32(subScr + game::SubScr::kOpen)) != 0)
+                return false;
+            const uint32_t player = rd32(work::address(work::kPlayerObj));
+            if (!validPointer(player, 0x700u))
+                return false;
+            if ((rd32(work::address(work::kFlags5D8)) & game::kFlags5D8PlayerOff) != 0u || (rd32(work::address(work::kFlags5E4)) & 0x40u) != 0u)
+                return false;
+            if ((rd32(player + 0x250u) & 0x8000u) != 0u || g_ram[player + 0x2F4u] != 0u)
+                return false;
+            if (g_ram[player + 0x2F5u] == 0x2Bu)
+                return false; // the roulette: the d-pad steps the wheel and (Cycle Roulette Target) its target
+            const uint32_t game = rd32(0x3BD6E8u);
+            if (validPointer(game, 0x2000u) && g_ram[game + 0x1AD8u] != 0u)
+                return false; // a tutorial pop-up
+            return true;
+        }
+
+        void refreshSnapshot(uint32_t data, bool now)
+        {
+            if (!now && g_vblanks % 15u != 0u)
+                return;
+            std::lock_guard<std::mutex> lock(g_mutex);
+            g_snapshot.valid = data != 0u;
+            g_snapshot.data = data;
+            if (data)
+            {
+                read(data, g_snapshot.combos);
+                g_snapshot.storeValid = readStore(data, g_snapshot.store);
+            }
+        }
+
+        // Moveset Presets switched off with a style on: its moves give way to None's, the style is remembered.
+        void park(uint32_t data, Store &store)
+        {
+            const int slot = store.active;
+            if (store.flags & kNoneKept)
+                load(data, store.none);
+            // A Continue puts the checkpoint's record back: it gets None's moves too, or the style's would return.
+            if (const uint32_t checkpoint = checkpointOf(data))
+                std::memcpy(g_ram + checkpoint + kCombos, g_ram + data + kCombos, kComboBytes);
+            store.flags = static_cast<uint8_t>((store.flags & ~kParkedMask) | ((slot + 1) << kParkedShift));
+            store.active = kNoStyle;
+            writeStore(data, store);
+            KM_INFO(Game, "styles: Moveset Presets off: None, style " << letters()[slot] << " kept for when it is on again");
+        }
+
+        // Switched on again: the parked style comes back (None's moves wait again).
+        void unpark(uint32_t data, Store &store)
+        {
+            const int slot = ((store.flags & kParkedMask) >> kParkedShift) - 1;
+            store.flags = static_cast<uint8_t>(store.flags & ~kParkedMask);
+            if (slot >= 0 && slot < kStyles && (store.used & (1u << slot)))
+            {
+                read(data, store.none);
+                store.flags = static_cast<uint8_t>(store.flags | kNoneKept);
+                load(data, store.styles[slot]);
+                store.active = static_cast<uint8_t>(slot);
+                g_lastStyle = slot;
+                g_lastActionMs = steadyMs();
+                KM_INFO(Game, "styles: Moveset Presets on: style " << letters()[slot] << " back");
+            }
+            writeStore(data, store);
+        }
+
+        void onVblank()
+        {
+            ++g_vblanks;
+            g_numbered.store(ps2_host_input::prompts::lastDevice() == ps2_host_input::prompts::Device::Keys,
+                             std::memory_order_relaxed);
+            const uint32_t data = dataPointer();
+            const uint32_t subScr = rd32(kSubScrPointer);
+            const bool subScreenOpen = validPointer(subScr, 0x1000u) && static_cast<int32_t>(rd32(subScr + game::SubScr::kKind)) >= 0;
+            int moment = Elsewhere;
+            if (data)
+            {
+                // L2 / R2 on the Techniques screen: no menu uses the triggers, so they work with every menu style.
+                if (techniquesBrowsing(subScr, subScreenOpen))
+                    moment = Techniques;
+                else if (inPlay(subScr, subScreenOpen))
+                    moment = Play;
+            }
+            const bool enabled = g_enabled.load(std::memory_order_relaxed);
+            g_moment.store(enabled ? moment : Elsewhere, std::memory_order_relaxed);
+
+            // A single set without a move (issue #51) gets one, in play and on the Techniques screen, with Moveset
+            // Presets on or off.
+            if (data && (moment == Play || (subScreenOpen && static_cast<int32_t>(rd32(subScr + game::SubScr::kKind)) == kTechniquesKind)))
+                fillSingleSlots(data, skillsOf(data));
+
+            // "Every technique owned" switched off: the equipped moves the save does not own come off, as a load
+            // would leave them (K, Oct 30).
+            static bool everyBefore = false;
+            const bool everyNow = everyTechnique();
+            if (enabled && data && everyBefore && !everyNow)
+            {
+                Combo now[kSets];
+                read(data, now);
+                if (const int removed = load(data, now))
+                    KM_INFO(Game, "styles: every technique off: " << removed << " equipped move(s) the save does not own removed");
+            }
+            everyBefore = everyNow;
+
+            const int request = g_request.exchange(0);
+            Store store{};
+            bool converted = false;
+            if (data)
+                readStore(data, store, &converted);
+            if (converted)
+            {
+                writeStore(data, store);
+                KM_INFO(Game, "styles: record converted to version 2 (None = the equipped moves)");
+            }
+            if (!enabled)
+            {
+                // Moveset Presets off (K, Nov 13): None, the style that was on parked in the record until it is switched
+                // on again; a save loaded with the option off opens the same way.
+                if (data && store.active < kStyles)
+                    park(data, store);
+                refreshSnapshot(data, request != 0);
+                return;
+            }
+            if (data && store.active >= kStyles && (store.flags & kParkedMask))
+                unpark(data, store);
+            // While the switch is off the saved styles hold only owned moves (also a record saved with the switch on
+            // and loaded later with it off).
+            if (data && store.used && !everyNow)
+                if (const int removed = stripStyles(data, store))
+                {
+                    writeStore(data, store);
+                    KM_INFO(Game, "styles: every technique off: " << removed << " move(s) the save does not own removed from the styles");
+                }
+
+            // A style on is the equipped moves: the Techniques screen saves every change to it (each vblank the screen
+            // is open; the picker writes combo[] when a move is set); opening the screen or being in play with other
+            // moves equipped (a Continue puts the checkpoint's moves back) puts the style's back.
+            const bool wazaOpen = data && subScreenOpen && static_cast<int32_t>(rd32(subScr + game::SubScr::kKind)) == kTechniquesKind;
+            static bool wazaWas = false;
+            const int on = store.active < kStyles && (store.used & (1u << store.active)) ? store.active : -1;
+            if (on >= 0 && !equipped(data, store.styles[on]))
+            {
+                if (wazaOpen && wazaWas)
+                {
+                    read(data, store.styles[on]);
+                    writeStore(data, store);
+                }
+                else if (wazaOpen || moment == Play)
+                    load(data, store.styles[on]);
+            }
+            wazaWas = wazaOpen;
+
+            if (request != 0)
+            {
+                // The position to go to: 0 None, 1..4 S..Y.
+                const int at = on + 1;
+                int to = -1;
+                if (request >= 1 && request <= 5)
+                    to = request - 1;
+                else if (request >= 11 && request <= 14)
+                    to = on >= 0 && (store.used & (1u << (request - 11))) ? request - 10 : -1; // in play: styles on, filled
+                else if (request == 21 || request == 22)
+                    to = moment == Techniques ? (at + (request == 21 ? 1 : kStyles)) % (kStyles + 1) : -1;
+                char text[160] = "";
+                if (!data)
+                    std::snprintf(text, sizeof(text), "No save data in memory yet.");
+                else if (to >= 0 && to != at)
+                {
+                    if (on < 0)
+                    {
+                        read(data, store.none); // None's moves wait while a style is on
+                        store.flags = static_cast<uint8_t>(store.flags | kNoneKept);
+                    }
+                    int skipped = 0;
+                    bool copied = false;
+                    if (to == 0)
+                    {
+                        if (store.flags & kNoneKept)
+                            skipped = load(data, store.none);
+                        store.active = kNoStyle;
+                    }
+                    else
+                    {
+                        const int slot = to - 1;
+                        if (store.used & (1u << slot))
+                            skipped = load(data, store.styles[slot]);
+                        else
+                        {
+                            read(data, store.styles[slot]); // first visit: the equipped moves (K, Nov 7)
+                            store.used = static_cast<uint8_t>(store.used | (1u << slot));
+                            copied = true;
+                            buck_breaker::styleCreated(at, to); // and the punish shown (K, Nov 7)
+                        }
+                        store.active = static_cast<uint8_t>(slot);
+                    }
+                    writeStore(data, store);
+                    if (moment == Techniques)
+                    {
+                        // A shorter chain: the cursor no further than the chain's first empty row.
+                        Combo now[kSets];
+                        read(data, now);
+                        const uint32_t waza = wazaScreen(subScr);
+                        const int32_t chain = now[0].max < 0 ? 0 : now[0].max;
+                        int8_t &cursor = reinterpret_cast<int8_t &>(g_ram[waza + kWazaCursor]);
+                        if (g_ram[waza + kWazaColumn] == 0u && cursor > chain)
+                            cursor = static_cast<int8_t>(chain);
+                        g_cycleSound = true;
+                    }
+                    else
+                    {
+                        g_lastStyle = to - 1;
+                        g_lastActionMs = steadyMs();
+                        if (request >= 11 && request <= 14)
+                        {
+                            g_switchedInPlay.store(true, std::memory_order_relaxed); // the chain window (onGeneUpdate)
+                            if (g_signalOn)
+                            {
+                                g_signal.store(to, std::memory_order_relaxed); // Signal Style Switch (onGeneUpdate)
+                                style_pose::trigger(); // the arm swing (only if Gene is free)
+                                // The switch sound goes with the flash: none while the God Hand is unleashed (K).
+                                const uint32_t gene = rd32(0x7474A0u + 0x5F4u);
+                                if (validPointer(gene, 0x1700u) && (rd32(gene + 0x15F4u) & 0x10u) == 0u)
+                                    style_sfx::play();
+                            }
+                        }
+                    }
+                    if (to == 0)
+                        std::snprintf(text, sizeof(text), "Style None (styles off).");
+                    else
+                        std::snprintf(text, sizeof(text), "Style %c%s%s.", letters()[to - 1],
+                                      copied ? " (new: the equipped moves)" : "",
+                                      skipped ? " (moves this save does not own left out)" : "");
+                }
+                if (text[0])
+                {
+                    std::lock_guard<std::mutex> lock(g_mutex);
+                    g_status = text;
+                    KM_INFO(Game, "styles: " << text << " (save data 0x" << std::hex << data << std::dec << ")");
+                }
+            }
+            refreshSnapshot(data, request != 0);
+        }
+
+        // ---- input (ps2_host_input's pad filter, window thread, player 1) ----
+        int64_t nowMs()
+        {
+            using namespace std::chrono;
+            return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+        }
+
+        constexpr uint16_t kDpad[kStyles] = {ps2x::iop::PadButton::Up, ps2x::iop::PadButton::Right,
+                                             ps2x::iop::PadButton::Down, ps2x::iop::PadButton::Left};
+        constexpr uint16_t kAllDpad = ps2x::iop::PadButton::Up | ps2x::iop::PadButton::Right | ps2x::iop::PadButton::Down |
+                                      ps2x::iop::PadButton::Left;
+
+        uint16_t g_dpadWas = 0u, g_triggersWas = 0u;
+
+        int firstPressed(uint16_t pressed)
+        {
+            for (int i = 0; i < kStyles; ++i)
+                if (pressed & kDpad[i])
+                    return i;
+            return -1;
+        }
+
+        // The Techniques screen: L2 / R2 are the styles' (no menu uses the triggers; K, Nov 7).
+        // The buttons (ps2x::iop bits) kept from the game, with their pressure.
+        void hideTriggers(ps2x::iop::PadInputState &state, uint16_t bits)
+        {
+            using namespace ps2x::iop;
+            static constexpr std::pair<uint16_t, PadPressure> kPressure[] = {
+                {PadButton::Right, PadPressure::Right},       {PadButton::Left, PadPressure::Left},
+                {PadButton::Up, PadPressure::Up},             {PadButton::Down, PadPressure::Down},
+                {PadButton::Triangle, PadPressure::Triangle}, {PadButton::Circle, PadPressure::Circle},
+                {PadButton::Cross, PadPressure::Cross},       {PadButton::Square, PadPressure::Square},
+                {PadButton::L1, PadPressure::L1},             {PadButton::R1, PadPressure::R1},
+                {PadButton::L2, PadPressure::L2},             {PadButton::R2, PadPressure::R2}};
+            state.buttons = static_cast<uint16_t>(state.buttons & ~bits);
+            for (const auto &[bit, pressure] : kPressure)
+                if (bits & bit)
+                    state.pressure[static_cast<size_t>(pressure)] = 0u;
+        }
+
+        // ---- the Techniques screen (Nov 7, K) ----
+        // The style row "Style: None / S / E / X / Y" under the big TECHNIQUES title (the space above the slots'
+        // TECHNIQUES bar), the one on gold, filled beige, empty dim, with its shadow: the "Already Set" text and shadow
+        // (parts[0x23] / [0x24], shown by the game only while the move picker is open, to say the highlighted move is in
+        // another slot) carry it while the slots are browsed. The group's move name (parts[0x25]) carried the "Style S: [up]"
+        // .. hints until the letters round the minimap replaced them (K, Nov 11): **a free text slot** (message 0x3043,
+        // string room 0x1050..0x1150), and the icon-drawer hooks that drew the hints' arrows are gone. The rest of the
+        // group ([0x25] the move name, [0x26] the "down+" art, [0x27] the slot's button, the name box: record #57, no id)
+        // is hidden while browsing: the game leaves its move name up after the picker (K, Nov 12: a half-typed
+        // description stuck under "Attack Str"). The texts are placeholder messages (unused "<7d>": 0x30C4 the row, 0x30FE its
+        // shadow (no colour codes, which would colour the shadow too)) pointed at strings of ours. The bottom bar's spare line
+        // (ids 57/58: "Release" on the chain's last rows, otherwise blank 0x30D0) says "[L2] [R2] Cycle Style" (0x30FF).
+        // Entry fields: +0x2C flags (0x08000000 = not drawn), +0x50/+0x54 draw position, +0x90 message id.
+
+        constexpr uint32_t kNoDraw = game::kIdentFlagNoDraw;
+        constexpr uint32_t kMessageBankPointer = 0x3C23A4u; // *(*(u32 *)0x3C23A4 + 0xC) = the message bank
+        constexpr uint16_t kRowMessage = 0x30C4u, kRowShadowMessage = 0x30FEu, kHintMessage = 0x30FFu, kBlankMessage = 0x30D0u;
+        // Free (K, Nov 11): message 0x3043 (one more "<7d>" placeholder of bank 3) and the string room 0x1050..0x1150.
+        // Strings in the save record's unused tail, past the Store (0xC00..0x1044), rewritten every frame (outside the
+        // checksum); each with its room (writeText cuts a longer one).
+        constexpr uint32_t kFreeText = 0x1050u, kRowText = 0x1150u, kRowShadowText = 0x1250u, kHintText = 0x1300u;
+        constexpr uint32_t kHudText = 0x1340u, kHudShadowText = 0x13C0u, kTextEnd = 0x1440u;
+        static_assert(kStoreOffset + sizeof(Store) <= kFreeText, "the strings clear of the Store");
+        static_assert(kTextEnd <= kSaveSize, "the strings in cCoreSaveData");
+        constexpr uint16_t kHudMessage = 0x3041u, kHudShadowMessage = 0x3042u;            // two more "<7d>" placeholders of bank 3
+        constexpr float kRowX = 100.0f, kRowY = 78.0f;   // the row's centre: under the title, above the TECHNIQUES bar
+        constexpr float kTextScale = 0.65f;
+        constexpr uint16_t kL2Icon = 6u, kR2Icon = 7u;             // the game's own (prompt set) icons in the hint
+        constexpr uint16_t kPlus = 0x0Eu, kSlash = 0x2Du, kSpace = 0x10u, kNewLine = 0xA001u, kEnd = 0x8001u;
+        constexpr uint16_t kColour = 0xB203u, kColourRestore = 0xB301u; // 0xB203 hi lo: A B G R (0x80 = full)
+        constexpr uint32_t kGold = 0x80106880u, kDim = 0x80343434u; // dim: darker than the cream (K, Oct 26)
+
+        bool g_listShown = false;       // this frame's row and lines are on (the screen's draw places them)
+        uint32_t g_rowEntry = 0u;       // the row's text entry while it is up (styleRowEntry)
+        uint32_t g_hidBox = 0u;         // the name box, hidden by us, shown again when the picker opens
+        uint32_t g_hidName = 0u;        // the picker's move name (parts[0x25]), the same
+
+        uint16_t glyph(char c)
+        {
+            if (c >= 'A' && c <= 'Z')
+                return static_cast<uint16_t>(0x40 + (c - 'A'));
+            if (c >= 'a' && c <= 'z')
+                return static_cast<uint16_t>(0x5A + (c - 'a'));
+            if (c >= '0' && c <= '9')
+                return static_cast<uint16_t>(0x36 + (c - '0'));
+            if (c == ':')
+                return 0x31u;
+            if (c == '-')
+                return 0x1Fu;
+            if (c == '+')
+                return kPlus;
+            if (c == '/')
+                return kSlash;
+            return kSpace;
+        }
+
+        void append(std::vector<uint16_t> &out, const char *text)
+        {
+            for (const char *c = text; *c; ++c)
+                out.push_back(glyph(*c));
+        }
+
+        void wr16(uint32_t address, uint16_t value) { std::memcpy(g_ram + (address & PS2_RAM_MASK), &value, sizeof(value)); }
+        void wr32(uint32_t address, uint32_t value) { std::memcpy(g_ram + (address & PS2_RAM_MASK), &value, sizeof(value)); }
+        uint16_t rd16(uint32_t address)
+        {
+            uint16_t v;
+            std::memcpy(&v, g_ram + (address & PS2_RAM_MASK), sizeof(v));
+            return v;
+        }
+        float rdFloat(uint32_t address)
+        {
+            float v;
+            std::memcpy(&v, g_ram + (address & PS2_RAM_MASK), sizeof(v));
+            return v;
+        }
+        void wrFloat(uint32_t address, float value) { std::memcpy(g_ram + (address & PS2_RAM_MASK), &value, sizeof(value)); }
+
+        void writeText(uint32_t address, std::vector<uint16_t> text, uint32_t room)
+        {
+            const size_t most = room / sizeof(uint16_t);
+            if (text.size() > most)
+            {
+                text.resize(most);
+                text.back() = kEnd;
+            }
+            std::memcpy(g_ram + (address & PS2_RAM_MASK), text.data(), text.size() * sizeof(uint16_t));
+        }
+
+        // Points a message id at a string of ours (the bank adds its offsets as u32, so a string below it is fine).
+        bool pointMessage(uint16_t id, uint32_t text)
+        {
+            const uint32_t holder = rd32(kMessageBankPointer);
+            if (!validPointer(holder))
+                return false;
+            const uint32_t bank = rd32(holder + 0xCu);
+            if (!validPointer(bank, 0x1000u))
+                return false;
+            const uint32_t word = bank + (static_cast<uint32_t>(id) - 0x3000u) * 8u + 4u;
+            if (rd32(word) != text - bank)
+                wr32(word, text - bank);
+            return true;
+        }
+
+        // The equipped moves are this style's (as loading it gave them): ids and lengths, levels aside.
+        bool equipped(uint32_t data, const Combo (&style)[kSets])
+        {
+            Combo now[kSets];
+            read(data, now);
+            const int8_t *skill = reinterpret_cast<const int8_t *>(g_ram + data + kSkills);
+            Combo want[kSets];
+            keepEquippable(style, want, skill, everyTechnique());
+            for (int s = 0; s < kSets; ++s)
+            {
+                if (now[s].max != want[s].max)
+                    return false;
+                for (int i = 0; i < want[s].max; ++i)
+                    if (now[s].id[i] != want[s].id[i])
+                        return false;
+            }
+            return true;
+        }
+
+        // ---- the in-play indicator ----
+        // The style letters in the HUD (K, Oct 26): "S E X Y" above the level meter (Oct 31; first right of it),
+        // the loaded style gold, the others cream, empty ones dim grey; blinks like the list right after a swap. The
+        // text is carried by the money display's two spare text entries (cCockMoney's layout: 6 entries, the last
+        // two text entries (kind 2) with message 0, at 16,14, never drawn: the text and its shadow), pointed at two
+        // more "<7d>" placeholder messages of bank 3. The layout is found by that shape every frame (cIDBase_move);
+        // hud_layout's cIDBase_trans hook places the two entries right before they are drawn and anchors them to the
+        // left edge with the level meter (onHudEntry), not with the money at the right.
+        // Centred 97: the first letter starts about 11 units left of the first charge slot (86.5; the six slots span
+        // 86.5..196.5), just clear of the meter's ring at that height, so the letters, the charges and the bars step
+        // round the ring (K, Oct 26: 142 over the middle of the six slots was far from the ring; 108, over the
+        // first slot, wanted a little further left). The text is about 44 units wide at 0.65.
+        // Oct 31 (K: nothing uses the space above the level meter): centred over the meter's ring (its quads span x
+        // 4.5..79.5 / 8..88, top at y 351 in the F6 dump), the letters' bottom just above its top.
+        constexpr float kHudX = 44.0f, kHudY = 332.0f, kHudScale = 0.65f; // 339 overlapped the ring (K's F6: glyphs 331..356)
+        // The cream of the Techniques page's lines, in the GS's colour scale (0x80 = full: the glyphs are white, so
+        // the colour is what shows). It was 0xDC 0xC8 0xA0, the on-screen value, which the GS doubles past full:
+        // white on screen (K, Oct 26).
+        constexpr uint32_t kBeige = 0x8050646Eu; // A B G R
+        uint32_t g_hudText = 0u, g_hudShadow = 0u; // the two entries (EE thread); 0 = not found
+        bool g_hudShown = false;
+
+        constexpr int kOutlineCopies = 8;
+        std::vector<uint16_t> hudText(const Store &store, bool colours)
+        {
+            const bool line = g_numbered.load(std::memory_order_relaxed); // the keyboard: "S E X Y" over the level meter
+            const int64_t now = steadyMs();
+            const bool blinkOn = (now / kBlinkMs) % 2 == 0;
+            const bool flash = now - g_lastActionMs.load(std::memory_order_relaxed) < kFlashMs;
+            // K, Nov 10: the letters sit round the minimap (hud_layout moves each glyph there: S top, E right, X bottom,
+            // Y left). The text is the four letters; the shadow carries each letter kOutlineCopies times, spread round it
+            // by hud_layout, as a full outline (readable on both the PS2 and the texture pack's minimap).
+            // The line (the keyboard): the letters spaced, the shadow the same letters one unit down and right.
+            std::vector<uint16_t> out;
+            if (!colours && !line)
+            {
+                for (int slot = 0; slot < kStyles; ++slot)
+                    out.insert(out.end(), kOutlineCopies, glyph(letters()[slot]));
+                out.push_back(kEnd);
+                return out;
+            }
+            for (int slot = 0; slot < kStyles; ++slot)
+            {
+                if (line && slot > 0)
+                    out.push_back(kSpace);
+                const bool used = (store.used & (1u << slot)) != 0u;
+                uint32_t colour = kBeige;
+                if (used && store.active == slot)
+                    colour = (flash && !blinkOn && g_lastStyle.load(std::memory_order_relaxed) == slot) ? kBeige : kGold;
+                else if (!used)
+                    colour = kDim;
+                if (colours)
+                    out.insert(out.end(), {kColour, static_cast<uint16_t>(colour >> 16), static_cast<uint16_t>(colour & 0xFFFFu)});
+                out.push_back(glyph(letters()[slot]));
+            }
+            out.push_back(kEnd);
+            return out;
+        }
+
+        void colourOn(std::vector<uint16_t> &out, uint32_t colour)
+        {
+            out.insert(out.end(), {kColour, static_cast<uint16_t>(colour >> 16), static_cast<uint16_t>(colour & 0xFFFFu)});
+        }
+
+        // The word the mouse points at (K, Nov 29): the OPTIONS screen's lit name colour (0xFFF8CE), in the GS's scale.
+        constexpr uint32_t kPointed = 0x80677C7Fu;
+        std::atomic<int> g_pointedStyle{-1};
+        // "Style: None / S / E / X / Y": the one on gold, filled cream (the line's own), empty dim, the one pointed at
+        // lit unless it is the one on. The shadow has no colour codes.
+        std::vector<uint16_t> rowText(const Store &store, bool colours)
+        {
+            std::vector<uint16_t> out;
+            append(out, "Style: ");
+            const int pointed = g_pointedStyle.load(std::memory_order_relaxed);
+            for (int at = 0; at <= kStyles; ++at)
+            {
+                if (at > 0)
+                    append(out, " / ");
+                const int slot = at - 1;
+                const bool on = slot < 0 ? store.active >= kStyles : store.active == slot;
+                const bool used = slot < 0 || (store.used & (1u << slot)) != 0u;
+                const uint32_t colour = on ? kGold : at == pointed ? kPointed : used ? 0u : kDim;
+                if (colours && colour)
+                    colourOn(out, colour);
+                if (slot < 0)
+                    append(out, "None");
+                else
+                    out.push_back(glyph(letters()[slot]));
+                if (colours && colour)
+                    out.push_back(kColourRestore);
+            }
+            out.push_back(kEnd);
+            return out;
+        }
+
+        std::vector<uint16_t> hintText()
+        {
+            // "[L2] [R2] Cycle Style" (K, Nov 7): the game's trigger icons, which follow the prompt set, by their place (the
+            // Techniques screen is a menu: the physical triggers, whatever the gameplay mapping put on them).
+            // With the keyboard: "[0]-[4] Style" (K, Nov 16): the digits pick the styles directly; the keyboard's menu
+            // art puts the 0 and 4 keys in the trigger cells (button_prompts labelsFor; no menu uses the triggers).
+            if (g_numbered.load(std::memory_order_relaxed))
+            {
+                std::vector<uint16_t> out{kL2Icon, glyph('-'), kR2Icon};
+                append(out, " Style");
+                out.push_back(kEnd);
+                return out;
+            }
+            std::vector<uint16_t> out{menu_buttons::placeIcon(kL2Icon), kSpace, menu_buttons::placeIcon(kR2Icon)};
+            append(out, "Cycle Style");
+            out.push_back(kEnd);
+            return out;
+        }
+
+        uint32_t part(uint32_t waza, int id) { return rd32(waza + 0x80u + 4u * static_cast<uint32_t>(id)); }
+        void setNoDraw(uint32_t entry, bool hidden)
+        {
+            if (!validPointer(entry, ent::kSize))
+                return;
+            const uint32_t flags = rd32(entry + ent::kFlags);
+            wr32(entry + ent::kFlags, hidden ? (flags | kNoDraw) : (flags & ~kNoDraw));
+        }
+
+        // The money display's layout (cCockMoney): the indicator goes into its two spare text entries.
+        // The two entries are not always spare: cCockMoney's update (func_00143670, 0x143924..0x14394C) shows the
+        // game's action prompt in them ("A :Throw": message 0x3010 in both, the text entry's no-draw bit cleared) and
+        // afterwards only sets no-draw again, leaving 0x3010 in place. So: 0x3010 with no-draw set is free (Nov 1, K:
+        // after the first prompt the letters never came back), 0x3010 shown is the game's, and then the entries get
+        // back the alignment and scale the indicator changed (the prompt was drawn small and off its place).
+        constexpr uint16_t kGamePromptMessage = 0x3010u;
+        struct HudEntryWas
+        {
+            uint32_t entry = 0u, noDraw = 0u;
+            float sclX = 1.0f, sclY = 1.0f;
+            uint8_t align = 0u;
+        };
+        HudEntryWas g_hudWas[2];
+        // 0: not that layout; 1: free or ours; 2: the game's prompt is up.
+        int hudLayoutState(uint32_t layout, uint32_t &text, uint32_t &shadow)
+        {
+            if (!validPointer(layout, 0x10u) || rd32(layout + game::IDBase::kEntNum) != 6u)
+                return 0;
+            const uint32_t entries = rd32(layout + game::IDBase::kEnt);
+            if (!validPointer(entries, 6u * ent::kSize))
+                return 0;
+            text = entries + 4u * ent::kSize;
+            shadow = entries + 5u * ent::kSize;
+            for (const uint32_t e : {text, shadow})
+            {
+                const uint16_t msg = rd16(e + ent::kMsg);
+                if (g_ram[(e + ent::kKind) & PS2_RAM_MASK] != game::kIdentKindText ||
+                    (msg != 0u && msg != kHudMessage && msg != kHudShadowMessage && msg != kGamePromptMessage))
+                    return 0;
+            }
+            if (rd16(text + ent::kMsg) == kGamePromptMessage && (rd32(text + ent::kFlags) & kNoDraw) == 0u)
+                return 2;
+            return 1;
+        }
+        void claimHudEntry(int i, uint32_t entry)
+        {
+            HudEntryWas &was = g_hudWas[i];
+            if (was.entry == entry)
+                return;
+            was.entry = entry;
+            was.noDraw = rd32(entry + ent::kFlags) & kNoDraw;
+            was.sclX = rdFloat(entry + ent::kDrawSclX);
+            was.sclY = rdFloat(entry + ent::kDrawSclY);
+            was.align = g_ram[(entry + ent::kAlign) & PS2_RAM_MASK];
+        }
+        // Scale and alignment from the entry's source record (ent +0x1C; cIDBase_initEntry: scale +0x28 / +0x2C,
+        // alignment +0x54 = 1, left), whatever the entry holds: a save state taken while the indicator showed carries
+        // its values (centred), and the prompt came back centred on x 16 with its button icon off the screen's left
+        // edge (K's F6, Nov 4).
+        void restoreFromSource(uint32_t entry)
+        {
+            const uint32_t src = rd32(entry + 0x1Cu);
+            if (!validPointer(src, 0x60u))
+                return;
+            wrFloat(entry + ent::kDrawSclX, rdFloat(src + 0x28u));
+            wrFloat(entry + ent::kDrawSclY, rdFloat(src + 0x2Cu));
+            g_ram[(entry + ent::kAlign) & PS2_RAM_MASK] = g_ram[(src + 0x54u) & PS2_RAM_MASK];
+        }
+
+        // The game's prompt is in them: its scale and alignment back; the text's no-draw is the game's (clear), the
+        // shadow's as it was.
+        void releaseHudEntries()
+        {
+            for (int i = 0; i < 2; ++i)
+            {
+                HudEntryWas &was = g_hudWas[i];
+                if (was.entry == 0u || !validPointer(was.entry, ent::kSize))
+                {
+                    was.entry = 0u;
+                    continue;
+                }
+                if (i == 1)
+                    wr32(was.entry + ent::kFlags, (rd32(was.entry + ent::kFlags) & ~kNoDraw) | was.noDraw);
+                wrFloat(was.entry + ent::kDrawSclX, was.sclX);
+                wrFloat(was.entry + ent::kDrawSclY, was.sclY);
+                g_ram[(was.entry + ent::kAlign) & PS2_RAM_MASK] = was.align;
+                restoreFromSource(was.entry);
+                was.entry = 0u;
+            }
+            g_hudShown = false;
+        }
+
+        void hudIndicator(uint32_t layout)
+        {
+            uint32_t text, shadow;
+            const int state = hudLayoutState(layout, text, shadow);
+            if (state == 0)
+                return;
+            if (!g_enabled.load(std::memory_order_relaxed))
+            {
+                // Moveset Presets off: entries we used go back to the game (hidden, as spare ones are); never ours: untouched.
+                if (g_hudWas[0].entry == 0u && g_hudWas[1].entry == 0u)
+                    return;
+                if (state == 2)
+                    releaseHudEntries();
+                else
+                {
+                    setNoDraw(text, true);
+                    setNoDraw(shadow, true);
+                    g_hudWas[0].entry = g_hudWas[1].entry = 0u;
+                    g_hudShown = false;
+                }
+                restoreFromSource(text);
+                restoreFromSource(shadow);
+                return;
+            }
+            if (state == 2)
+            {
+                releaseHudEntries();
+                restoreFromSource(text);
+                restoreFromSource(shadow);
+                return;
+            }
+            claimHudEntry(0, text);
+            claimHudEntry(1, shadow);
+            const uint32_t data = dataPointer();
+            Store store{};
+            const bool show = data && readStore(data, store) && store.active < kStyles; // None: styles off, no letters
+            g_hudText = text;
+            g_hudShadow = shadow;
+            if (!show)
+            {
+                g_hudShown = false;
+                setNoDraw(text, true);
+                setNoDraw(shadow, true);
+                return;
+            }
+            writeText(data + kHudText, hudText(store, true), kHudShadowText - kHudText);
+            writeText(data + kHudShadowText, hudText(store, false), kTextEnd - kHudShadowText);
+            if (!pointMessage(kHudMessage, data + kHudText) || !pointMessage(kHudShadowMessage, data + kHudShadowText))
+                return;
+            for (const uint32_t e : {text, shadow})
+            {
+                wr16(e + ent::kMsg, e == text ? kHudMessage : kHudShadowMessage);
+                g_ram[(e + ent::kAlign) & PS2_RAM_MASK] = 0u; // align: the block centred on its position
+                wrFloat(e + ent::kDrawSclX, kHudScale);
+                wrFloat(e + ent::kDrawSclY, kHudScale);
+                setNoDraw(e, false);
+            }
+            g_hudShown = true;
+        }
+
+        // The layout menu_screens ran techniquesLayout for at this cIDBase_move (its observer comes before ours).
+        uint32_t g_laidOut = ~0u;
+        // For the Techniques screen's layout, after its update set this frame's entries and before they are placed: the
+        // list goes in (or the group is given back).
+        void techniquesPart(uint32_t layout)
+        {
+            const uint32_t subScr = rd32(kSubScrPointer);
+            if (!validPointer(subScr, 0x1000u) || layout != wazaScreen(subScr))
+                return;
+            const uint32_t waza = wazaScreen(subScr);
+            const uint32_t data = dataPointer();
+            const bool enabled = g_enabled.load(std::memory_order_relaxed);
+            const bool show = enabled && data && static_cast<int32_t>(rd32(subScr + game::SubScr::kKind)) == kTechniquesKind &&
+                              g_ram[waza + kWazaState] == 0u;
+            const uint32_t text = part(waza, 0x23), shadow = part(waza, 0x24),
+                           hintEntry = part(waza, 57), hintShadow = part(waza, 58);
+            g_listShown = false;
+            g_rowEntry = 0u;
+            if (!show)
+            {
+                // The game's own use of the group (the picker's "Already Set"): what we changed comes back.
+                if (g_hidBox)
+                    setNoDraw(g_hidBox, false);
+                if (g_hidName)
+                    setNoDraw(g_hidName, false);
+                g_hidBox = g_hidName = 0u;
+                for (const uint32_t entry : {hintEntry, hintShadow})
+                    if (validPointer(entry, ent::kSize) && rd16(entry + ent::kMsg) == kHintMessage)
+                        wr16(entry + ent::kMsg, kBlankMessage);
+                // Moveset Presets off: our Style row (left in the group from an earlier visit) goes too.
+                if (!enabled)
+                    for (const uint32_t e : {text, shadow})
+                        if (validPointer(e, ent::kSize) && (rd16(e + ent::kMsg) == kRowMessage || rd16(e + ent::kMsg) == kRowShadowMessage))
+                        {
+                            setNoDraw(e, true);
+                            restoreFromSource(e);
+                        }
+                return;
+            }
+            if (!validPointer(text, ent::kSize) || !validPointer(shadow, ent::kSize))
+                return;
+            Store store{};
+            readStore(data, store);
+            writeText(data + kRowText, rowText(store, true), kRowShadowText - kRowText);
+            writeText(data + kRowShadowText, rowText(store, false), kHintText - kRowShadowText);
+            writeText(data + kHintText, hintText(), kHudText - kHintText);
+            if (!pointMessage(kRowMessage, data + kRowText) || !pointMessage(kRowShadowMessage, data + kRowShadowText) ||
+                !pointMessage(kHintMessage, data + kHintText))
+                return;
+            setNoDraw(text, false);
+            wr16(text + ent::kMsg, kRowMessage);
+            wr16(shadow + ent::kMsg, kRowShadowMessage);
+            for (const uint32_t e : {text, shadow})
+                if (validPointer(e, ent::kSize))
+                {
+                    wrFloat(e + ent::kDrawSclX, kTextScale);
+                    wrFloat(e + ent::kDrawSclY, kTextScale);
+                }
+            const uint32_t entries = rd32(waza + 0x4u);
+            const uint32_t box = validPointer(entries, 0x4000u) ? entries + 57u * ent::kSize : 0u;
+            setNoDraw(box, true);
+            g_hidBox = validPointer(box, ent::kSize) ? box : 0u;
+            setNoDraw(part(waza, 0x26), true);
+            setNoDraw(part(waza, 0x27), true);
+            // The picker's move name: the game leaves it up (with the last move's text, cut where it was typing) once
+            // the picker closes; it carried our style lines until Nov 11, which hid that (fixed Nov 12).
+            const uint32_t name = part(waza, 0x25);
+            setNoDraw(name, true);
+            g_hidName = validPointer(name, ent::kSize) ? name : 0u;
+            for (const uint32_t entry : {hintEntry, hintShadow})
+                if (validPointer(entry, ent::kSize) && rd16(entry + ent::kMsg) == kBlankMessage)
+                    wr16(entry + ent::kMsg, kHintMessage);
+            g_listShown = true;
+            g_rowEntry = text;
+        }
+        // cIDBase_move entry (every layout, every frame; EE thread).
+        void onLayoutMove(uint8_t *, R5900Context *ctx, PS2Runtime *)
+        {
+            if (!g_ram)
+                return;
+            const uint32_t layout = GPR_U32(ctx, 4);
+            hudIndicator(layout);
+            if (std::exchange(g_laidOut, ~0u) != layout)
+                techniquesPart(layout);
+        }
+
+        // The Techniques screen's draw (0x16DC18, $a0 = the screen; after its layout was placed): the list's place.
+        // The Techniques screen's cursor sound (its input, 0x16DFC4: func_002CB8A0(0x5FEE00, 0, 0x15F, -1, -1, 0, 0)),
+        // run to its end on a copy of the registers (game_options.cpp callGuest).
+        void playCursorSound(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            constexpr uint32_t kSeCall = 0x2CB8A0u;
+            if (!runtime || !runtime->hasFunction(kSeCall))
+                return;
+            PS2Runtime::RecompiledFunction fn = runtime->lookupFunction(kSeCall);
+            if (!fn)
+                return;
+            const R5900Context saved = *ctx;
+            const uint32_t args[] = {0x5FEE00u, 0u, 0x15Fu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0u, 0u};
+            for (int i = 0; i < 7; ++i)
+                SET_GPR_U32(ctx, 4 + i, args[i]);
+            ctx->pc = kSeCall; // a hooked function finds its hook by the pc (game_options.cpp callGuest)
+            runtime->eeScheduler().beginHostCall();
+            fn(rdram, ctx, runtime);
+            runtime->eeScheduler().endHostCall();
+            *ctx = saved;
+        }
+
+        // ---- Signal Style Switch (K, Nov 10): a voice line and the roulette's arm flash on a switch in play ----
+        // A guest function run to its end on a copy of the registers; its $v0.
+        uint32_t callGuest(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, uint32_t address,
+                           std::initializer_list<uint32_t> args)
+        {
+            if (!runtime || !runtime->hasFunction(address))
+                return 0u;
+            PS2Runtime::RecompiledFunction fn = runtime->lookupFunction(address);
+            if (!fn)
+                return 0u;
+            const R5900Context saved = *ctx;
+            int reg = 4;
+            for (uint32_t a : args)
+            {
+                if (reg > 11)
+                    break;
+                SET_GPR_U32(ctx, reg, a); // a macro: it reads its register argument more than once (no reg++ in it)
+                ++reg;
+            }
+            ctx->pc = address; // a hooked function finds its hook by the pc (game_options.cpp callGuest)
+            runtime->eeScheduler().beginHostCall();
+            fn(rdram, ctx, runtime);
+            runtime->eeScheduler().endHostCall();
+            const uint32_t v0 = GPR_U32(ctx, 2);
+            *ctx = saved;
+            return v0;
+        }
+
+        // Gene's 48 kHz lines are streams of se/pl00.afs, listed in se/pl00.afd (entry n = stream n; the .afd is also
+        // the .ses's section at +0x18). A sound record (0x30 bytes; +6 type, +0x0E & 0x8000 empty, +0x21 random count,
+        // +0x28 afd entry) of type 0x30 / 0x31 is a stream sound; pl00.ses has two, 48 and 49 (entry 14, "Shit!").
+        // pl00.ses is cSnd slot / Sde bank 3 (cSnd_LoadStartupBanks: 0 "core", 3 "pl00"). Gene's sounds are called as
+        // bank 0 with fixed ids that cSndSeVoice_Setup moves to bank 3 (0x2CE040: 0xC8..0xE8 -> 0..0x20, 0xEA, 0xEE/F,
+        // 0xF2/3, 0xF8/9 -> 0x30/1, 0x109, 0x10B); calling bank 3 directly gives no voice (K's log, Nov 10: handle 0).
+        // So record 48 (id 0xF8) is played the game's way with its +0x28 pointed at the style's line for a while (the
+        // driver reads the record when the sound starts, SdeIssTblGet 0x374CB8: bank table 0x76DF10, 0x20 a bank, +0
+        // count, +4 records), then put back.
+        constexpr uint32_t kSnd = 0x5FEE00u;                       // cSnd
+        constexpr uint32_t kSeCallObj = 0x2CBA48u;                 // cSnd_SeCall(snd, bank, id, obj, 0, 0, 0, 0)
+        constexpr uint32_t kSeStop = 0x2CBBA0u;                    // cSnd_SeStop(snd, handle)
+        constexpr uint32_t kSdeBanks = 0x76DF10u;
+        constexpr uint32_t kGeneBank = 3u;                         // pl00.ses (checked by its records, else searched)
+        constexpr uint32_t kStreamRecord = 48u, kStreamCallId = 0xF8u; // record 48 as the game calls it (bank 0)
+        constexpr uint16_t kStreamLine = 14u;                      // record 48's own line ("Shit!")
+        constexpr int64_t kRestoreMs = 2000;                       // record 48 back to its own line after this (K)
+        constexpr uint16_t kStyleLines[kStyles] = {8u, 2u, 12u, 6u}; // afd entries: S Cool, E Nice, X Great, Y Awesome
+        // The flash (K, Nov 10: the roulette's; the arm glow's on, effect 0x2E, was too strong): func_00114608 step 1,
+        // SetEffect(0, 0xE, gene, 0, -1, -1) for costumes 0..7 even (its jump table 0x41C210); costume = save data +0xAE
+        // (cCoreSave_getCostumeNo). None while the God Hand is unleashed (+0x15F4 & 0x10; K liked that).
+        constexpr uint32_t kSetEffect = 0x306528u;
+        void flash(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, uint32_t gene)
+        {
+            const uint32_t data = dataPointer();
+            const uint32_t costume = gene_costume::seen(data ? g_ram[data + 0xAEu] : 0u); // the launcher's pick too
+            if (costume < 8u && (costume & 1u) == 0u && (rd32(gene + 0x15F4u) & 0x10u) == 0u)
+                callGuest(rdram, ctx, runtime, kSetEffect, {0u, 0xEu, gene, 0u, 0xFFFFFFFFu, 0xFFFFFFFFu});
+        }
+        uint32_t g_signalHandle = 0u;  // the line playing (cut by the next switch's)
+        uint32_t g_patchedRecord = 0u; // record 48 while it points at a style's line
+        int64_t g_restoreAt = 0;
+
+        uint32_t records(uint32_t bank, int16_t &count)
+        {
+            const uint32_t at = kSdeBanks + bank * 0x20u;
+            count = static_cast<int16_t>(rd32(at) & 0xFFFFu);
+            const uint32_t list = rd32(at + 4u);
+            return count > 0 && validPointer(list, static_cast<uint32_t>(count) * 0x30u) ? list : 0u;
+        }
+        uint32_t streamRecord(uint32_t bank)
+        {
+            int16_t count = 0;
+            const uint32_t list = records(bank, count);
+            if (!list || count <= static_cast<int16_t>(kStreamRecord))
+                return 0u;
+            const uint32_t r = list + kStreamRecord * 0x30u;
+            return (g_ram[r + 6u] == 0x31u || r == g_patchedRecord) && (g_ram[r + 0xFu] & 0x80u) == 0u ? r : 0u;
+        }
+        // Type 0x31 looks like "one of the lines up to +0x28" (the pickup's random positive line, 0x1C198C: 0xF8 or
+        // 0xF9 at random, both entry 14), type 0x30 "the line +0x28" (r000's narration, core's jingles).
+        void writeLine(uint32_t record, uint8_t type, uint16_t line)
+        {
+            g_ram[record + 6u] = type;
+            g_ram[record + 0x28u] = static_cast<uint8_t>(line);
+            g_ram[record + 0x29u] = static_cast<uint8_t>(line >> 8);
+        }
+        void restoreRecord()
+        {
+            if (g_patchedRecord && validPointer(g_patchedRecord, 0x30u) && g_ram[g_patchedRecord + 6u] == 0x30u)
+                writeLine(g_patchedRecord, 0x31u, kStreamLine);
+            g_patchedRecord = 0u;
+        }
+
+        void playStyleLine(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, uint32_t gene, int slot)
+        {
+            uint32_t record = streamRecord(kGeneBank);
+            if (!record || ((rd32(record + 0x28u) & 0xFFFFu) != kStreamLine && record != g_patchedRecord))
+            {
+                KM_INFO(Game, "styles: signal: Gene's sound bank (3) not as expected, no voice line");
+                return;
+            }
+            if (g_signalHandle)
+                callGuest(rdram, ctx, runtime, kSeStop, {kSnd, g_signalHandle}); // a new switch cuts the last line
+            writeLine(record, 0x30u, kStyleLines[slot]);
+            g_patchedRecord = record;
+            g_restoreAt = steadyMs() + kRestoreMs;
+            g_signalHandle = callGuest(rdram, ctx, runtime, kSeCallObj, {kSnd, 0u, kStreamCallId, gene, 0u, 0u, 0u, 0u});
+        }
+
+        // The Square chain's window (K, Nov 11: a switch mid-chain gets 2/3 s for the next attack). The chain attack
+        // state func_0010D3A8 sets Gene's +0x5F0 to 10 when each move starts; it counts down (one per 30 FPS frame, also
+        // at 60) while the move's cancel window is open (+0x3AC & 0x10), and at 0 the chain resets (+0x5E0 index and
+        // +0x5E2 set to 0, 0x10DC0C): the next press starts at move 1. A press counts for 3 frames (+0x621..0x625,
+        // 0x108F38). A switch while the chain is on (+0x5E0 > 0, +0x5E2 == 0 the Square chain, +0x5F0 > 0) raises the
+        // count to kChainAfterSwitch; the next move sets it back to 10. (func_0010E5B8, Triangle's attack state, keeps
+        // a copy of this counter but has no chain.)
+        constexpr uint16_t kChainAfterSwitch = 20; // 30 FPS frames
+        void widenChainWindow(uint32_t gene)
+        {
+            uint16_t index = 0, set = 0, count = 0;
+            std::memcpy(&index, g_ram + gene + 0x5E0u, 2);
+            std::memcpy(&set, g_ram + gene + 0x5E2u, 2);
+            std::memcpy(&count, g_ram + gene + 0x5F0u, 2);
+            if (index == 0u || set != 0u || count == 0u || count >= kChainAfterSwitch)
+                return;
+            std::memcpy(g_ram + gene + 0x5F0u, &kChainAfterSwitch, 2);
+        }
+
+        // Run inside Gene's own update (cObjBase_SetSeqEffect, called by it every frame, 0x1095F0), where the game plays
+        // his sounds and effects: from the frame start (the top of the main loop) the sound call gave no voice.
+        void onGeneUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            if (!g_ram || GPR_U32(ctx, 4) != rd32(0x7474A0u + 0x5F4u))
+                return;
+            if (g_switchedInPlay.exchange(false, std::memory_order_relaxed) && validPointer(GPR_U32(ctx, 4), 0x1700u))
+                widenChainWindow(GPR_U32(ctx, 4));
+            const int64_t now = steadyMs();
+            if (g_patchedRecord && now >= g_restoreAt)
+                restoreRecord();
+            const int to = g_signal.exchange(0, std::memory_order_relaxed);
+            if (to < 1 || to > kStyles)
+                return;
+            const uint32_t gene = GPR_U32(ctx, 4);
+            if (!validPointer(gene, 0x1700u))
+                return;
+            playStyleLine(rdram, ctx, runtime, gene, to - 1);
+            flash(rdram, ctx, runtime, gene);
+        }
+
+        void onWazaDraw(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            if (g_cycleSound.exchange(false))
+                playCursorSound(rdram, ctx, runtime); // L2 / R2 cycled the style
+            if (!g_ram || !g_listShown)
+                return;
+            const uint32_t waza = GPR_U32(ctx, 4);
+            const uint32_t text = part(waza, 0x23), shadow = part(waza, 0x24);
+            if (!validPointer(text, ent::kSize) || !validPointer(shadow, ent::kSize))
+                return;
+            wrFloat(text + ent::kDrawX, kRowX);
+            wrFloat(text + ent::kDrawY, kRowY);
+            wrFloat(shadow + ent::kDrawX, kRowX + 1.0f);
+            wrFloat(shadow + ent::kDrawY, kRowY + 1.0f);
+        }
+
+        // cIDBase_transText at 0x2AB1E0 ($s1 the entry, $s0 the font's draw state D_005E7510).
+        // The text's draw slot (font state +0x58 list, +0x5C position, just set to the entry's list and position 5):
+        // the indicator round the minimap goes to the minimap's list, one position nearer than its nearest sprite, so
+        // the minimap does not cover it (text and sprites sit in per-list ordering tables: a lower position is drawn
+        // later; equal positions draw the last queued first). K's Nov 10 build: drawn under the minimap's rim.
+        void hudTextSlot(uint32_t entry, uint32_t state)
+        {
+            int list, pos;
+            if (!g_hudShown || (entry != g_hudText && entry != g_hudShadow) || !lettersOnRadar() || !hud::radarSlot(list, pos))
+                return;
+            wr32(state + 0x58u, static_cast<uint32_t>(list));
+            wr32(state + 0x5Cu, static_cast<uint32_t>(std::max(0, pos - 1)));
+        }
+
+        void onTextSetup(uint8_t *, R5900Context *ctx, PS2Runtime *)
+        {
+            if (!g_ram)
+                return;
+            const uint32_t entry = GPR_U32(ctx, 17) & PS2_RAM_MASK;
+            hudTextSlot(entry, GPR_U32(ctx, 16) & PS2_RAM_MASK);
+        }
+
+        void drawPanel(const Ps2xUi *ui)
+        {
+            if (!ui->collapsing_header("Styles", 0))
+                return; // a fold-out section of the Gameplay tab (K, Oct 27)
+            std::lock_guard<std::mutex> lock(g_mutex);
+            if (!g_enabled.load(std::memory_order_relaxed))
+                ui->text_colored(0xFF60C0FFu, "Moveset Presets is off: None, with the style that was on kept for when it is on again.");
+            ui->text_wrapped("Styles are kept in the save (they go to the memory card with it). On the Techniques screen "
+                             "L2 / R2 cycle None, S, E, X, Y; changes save to the style shown; None = styles off. In play "
+                             "a d-pad tap switches style (up, right, down, left) while one is on.");
+            ui->separator_text("Equipped now");
+            if (!g_snapshot.valid)
+                ui->text_disabled("No save data in memory yet (start or load a game).");
+            else
+                for (int s = 0; s < kSets; ++s)
+                {
+                    const std::string line = std::string(kSetNames[s]) + ": " + describe(g_snapshot.combos[s]);
+                    ui->text_wrapped(line.c_str());
+                }
+            ui->separator_text("Styles");
+            static const char *const kDirections[kStyles] = {"up", "right", "down", "left"};
+            for (int at = 0; at <= kStyles; ++at)
+            {
+                const int slot = at - 1;
+                const Store &st = g_snapshot.store;
+                const bool used = g_snapshot.valid && (slot < 0 || (st.used & (1u << slot)));
+                const bool on = g_snapshot.valid && (slot < 0 ? st.active >= kStyles : st.active == slot);
+                ui->push_id(at);
+                char label[48];
+                if (slot < 0)
+                    std::snprintf(label, sizeof(label), "Style None (styles off)%s", on ? " - on" : "");
+                else
+                    std::snprintf(label, sizeof(label), "Style %c (%s)%s%s", letters()[slot], kDirections[slot],
+                                  used ? "" : " - empty", on ? " - on" : "");
+                ui->text(label);
+                ui->same_line();
+                ui->begin_disabled(!g_snapshot.valid || on);
+                if (ui->small_button("Select"))
+                    g_request = at + 1;
+                ui->end_disabled();
+                if (slot >= 0 && used && !on)
+                {
+                    const std::string line = describe(st.styles[slot][0]);
+                    ui->text_disabled(line.c_str());
+                }
+                ui->pop_id();
+            }
+            if (!g_status.empty())
+            {
+                ui->separator();
+                ui->text(g_status.c_str());
+            }
+        }
+    }
+
+    void padFilter(uint32_t player, ps2x::iop::PadInputState &state)
+    {
+        if (player != 0u || !g_ram)
+            return;
+        const int digit = ps2_host_input::takeMenuDigit(); // taken every sample: one pressed elsewhere never waits
+        const uint16_t dpad = static_cast<uint16_t>(state.buttons & kAllDpad);
+        const uint16_t pressed = static_cast<uint16_t>(dpad & ~g_dpadWas);
+        g_dpadWas = dpad;
+        // The Techniques screen is a menu: the controller's default layout (the menu layer), so L2 / R2 are the triggers.
+        const uint16_t lt = ps2x::iop::PadButton::L2, rt = ps2x::iop::PadButton::R2;
+        const uint16_t triggers = static_cast<uint16_t>(state.buttons & (lt | rt));
+        const uint16_t pulled = static_cast<uint16_t>(triggers & ~g_triggersWas);
+        g_triggersWas = triggers;
+        if (!g_enabled.load(std::memory_order_relaxed))
+            return; // Moveset Presets off: the d-pad and the triggers are the game's
+        const int moment = g_moment.load(std::memory_order_relaxed);
+        if (moment == Techniques)
+        {
+            // L2 / R2: the previous / next style (None, S, E, X, Y, wrapping), kept from the game.
+            if (pulled & rt)
+                g_request = 21;
+            else if (pulled & lt)
+                g_request = 22;
+            else if (digit >= 0)
+                g_request = digit + 1; // the keyboard's 0-4: None, S, E, X, Y (K, Nov 16)
+            hideTriggers(state, lt | rt);
+        }
+        else if (moment == Play)
+        {
+            // In play a tap switches at once while a style is on (Gene's controls never read the d-pad; the next move
+            // of a chain already comes from the new style).
+            const int direction = firstPressed(pressed);
+            if (direction >= 0)
+                g_request = 11 + direction;
+        }
+    }
+
+    void techniquesLayout(uint32_t layout)
+    {
+        if (!g_ram)
+            return;
+        g_laidOut = layout;
+        techniquesPart(layout);
+    }
+    uint32_t styleRowEntry() { return g_enabled.load(std::memory_order_relaxed) ? g_rowEntry : 0u; }
+    void pointStyle(int position) { g_pointedStyle.store(position >= 0 && position <= kStyles ? position : -1, std::memory_order_relaxed); }
+    void pickStyle(int position)
+    {
+        if (position >= 0 && position <= kStyles)
+            g_request = position + 1; // as the keyboard's 0-4 (padFilter)
+    }
+
+    int activePosition()
+    {
+        if (!g_ram || !g_enabled.load(std::memory_order_relaxed))
+            return 0;
+        const uint32_t data = dataPointer();
+        Store store{};
+        if (!data || !readStore(data, store))
+            return 0;
+        return store.active < kStyles && (store.used & (1u << store.active)) ? store.active + 1 : 0;
+    }
+
+    // The keyboard's line over the level meter is not on the radar (K, Nov 16): the minimap stays where it was.
+    bool lettersOnRadar()
+    {
+        return g_ram != nullptr && g_enabled.load(std::memory_order_relaxed) && !g_numbered.load(std::memory_order_relaxed);
+    }
+
+    bool enabled() { return g_enabled.load(std::memory_order_relaxed); }
+
+    void setEnabled(bool on)
+    {
+        // Takes effect at the next vblank: off parks the style on (None), on brings it back (onVblank).
+        g_enabled.store(on, std::memory_order_relaxed);
+        ps2xSetPatchFlag("styles", on);
+        setEnvValue("KAMITE_STYLE_SWITCHING", on ? "1" : "0");
+    }
+
+    bool signal() { return g_signalOn.load(std::memory_order_relaxed); }
+
+    void setSignal(bool on)
+    {
+        g_signalOn.store(on, std::memory_order_relaxed);
+        setEnvValue("KAMITE_STYLE_SIGNAL", on ? "1" : "0");
+    }
+
+    int hudGlyph(uint32_t entry, int index, float &dx, float &dy)
+    {
+        entry &= PS2_RAM_MASK;
+        dx = dy = 0.0f;
+        if (!lettersOnRadar() || !g_hudShown || (entry != g_hudText && entry != g_hudShadow) || index < 0)
+            return -1; // the keyboard's line: the glyphs where the text puts them
+        if (entry == g_hudText)
+            return index < kStyles ? index : -1;
+        if (index >= kStyles * kOutlineCopies)
+            return -1;
+        static constexpr float kDir[kOutlineCopies][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1}};
+        dx = kDir[index % kOutlineCopies][0];
+        dy = kDir[index % kOutlineCopies][1];
+        return index / kOutlineCopies;
+    }
+
+    bool onHudEntry(uint32_t entry)
+    {
+        entry &= PS2_RAM_MASK;
+        if (!g_ram || !g_hudShown || (entry != g_hudText && entry != g_hudShadow))
+            return false;
+        // Placed here, after the layout's move put the entry where its data says (the top left corner). Round the minimap
+        // the outline is spread per glyph (hudGlyph): the shadow sits under the text; the keyboard's line has the plain
+        // shadow one unit down and right, as before Nov 10.
+        const float d = !lettersOnRadar() && entry == g_hudShadow ? 1.0f : 0.0f;
+        wrFloat(entry + ent::kDrawX, kHudX + d);
+        wrFloat(entry + ent::kDrawY, kHudY + d);
+        return true;
+    }
+
+    void install(PS2Runtime &runtime)
+    {
+        // [Game] StyleSwitching ("Moveset Presets" in the launcher, off by default): installed always and switched live
+        // (K, Nov 13: the OPTIONS screen and F2); off, every entry point leaves the game alone and a style on is parked.
+        if (const char *on = std::getenv("KAMITE_STYLE_SWITCHING"); on && *on && *on != '0')
+            g_enabled = true;
+        g_ram = runtime.memory().getRDRAM();
+        if (!g_ram)
+            return;
+        // Xavier's styles read LIFE down the list (Gene's read SEXY; Olivia's BRAT, letters()).
+        if (const char *character = std::getenv("KAMITE_CHARACTER"); character && std::tolower(static_cast<unsigned char>(*character)) == 'x')
+            std::memcpy(g_letters, "LIFE", kStyles + 1);
+        // [Game] StyleSignal ("Signal Style Switch", under Moveset Presets): a voice line and the arm flash per switch.
+        // On unless set to 0 (K, Nov 16: an opt-out).
+        const char *signal = std::getenv("KAMITE_STYLE_SIGNAL");
+        g_signalOn = !(signal && *signal == '0');
+        KM_INFO(Game, "style switching: " << (g_enabled ? "on" : "off") << (g_signalOn ? ", signal style switch" : ""));
+        ps2x::pnach::addFrameHook(&onVblank);
+        FunctionHooks::instance().observeEntry(0x14FB48u, "cObjBase_SetSeqEffect (styles: chain window, signal)", &onGeneUpdate);
+        style_pose::install(runtime); // idle until a signalled switch
+        FunctionHooks::instance().observeEntry(0x2AAA40u, "cIDBase_move (style list)", &onLayoutMove);
+        FunctionHooks::instance().observeEntry(0x16DC18u, "cSubScrWaza draw (style list)", &onWazaDraw);
+        ps2xRegisterHostHook("km_styles_text", &onTextSetup);
+        ps2xSetPatchFlag("styles", g_enabled);
+        ps2x::menu::addPanel("Gameplay", &drawPanel); // a section of the Gameplay tab
+    }
+}

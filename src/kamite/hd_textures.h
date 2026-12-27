@@ -1,0 +1,82 @@
+#pragma once
+
+#include <cstdint>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+// Full-resolution versions of the textures the port changes at run time (the radar's glow; the prompt sheets).
+//
+// PCSX2 finds a replacement image by the texture's content: <TEX0 hash>-<CLUT hash>-<bits> (GSTextureReplacements),
+// so a texture the port rewrites in RAM no longer matches the texture pack's image for it and is drawn at the PS2's
+// resolution with the PS2's art (the radar's rope rings, which the pack's artist removed; the prompt sheets' letters).
+// This module lets those features see what the pack has (packFile by name), name the textures they make (name8, the
+// same hash PCSX2 computes) and write full-resolution images for them into a folder of the port's own that PCSX2
+// searches too (generatedDir, added to KAMITE_TEXTURE_EXTRA). PCSX2 lists the replacement folders when the GS
+// opens, so the images have to be written before the game's first frame: install() and the features' prepare steps
+// run right after the runtime is initialised.
+//
+// The replacement textures' layers (K, Nov 22): the enabled mods' texture folders (a texture pack is a mod; mods.cpp,
+// mod_list.h), then the Texture Pack Folder ([Runtime] KAMITE_TEXTURE_DIR; without one, textures/SLUS-21503 next
+// to the exe or up to three folders above it: the repository's when run from build/port/bin, and an install the
+// launcher has not moved into mods/ yet). They go to the GS as KAMITE_TEXTURE_FIRST and are switched while running
+// ("Replacement Textures", [Runtime] KAMITE_TEXTURES; the T hotkey): off = the game's own art. Never switched: the
+// port's own images (generatedDir) and the characters' textures (KAMITE_TEXTURE_EXTRA).
+namespace kamite::hd_textures
+{
+    // Lists the layers' file names, sets the GS's folders for the start (on or off) and adds <exe>/cache/hd-textures to
+    // KAMITE_TEXTURE_EXTRA. Call after mods::prepare (KAMITE_TEXTURE_FIRST) and characters::install (EXTRA).
+    void install(const std::filesystem::path &exeDir);
+
+    // The generated folder usable (the port's own images; on whether the replacement textures are or not).
+    bool enabled();
+    // The replacement textures (mods, texture packs) on now. Any thread.
+    bool packOn();
+    // Switches them while running (the GS lists its folders again at its next vsync); the features whose images follow
+    // the pack (radar_glow, the tutorials' stick sheet) watch packOn(). A notice says which. Saving the setting is the
+    // caller's (options_screen).
+    void setPackOn(bool on);
+    // Every folder read again (after an image was edited; Shift+T).
+    void reload();
+    // How many layers / images, for the F2 menu ("3 folders, 2140 images").
+    std::string summary();
+    // The play folder (paths.h; set by install even when replacements are off): cache/ is under it. The
+    // resources are paths::resources().
+    const std::filesystem::path &exeDirectory();
+    // The layers' file for a replacement name ("9c64...-82a5...-000061d3"), .png or .dds, the winning layer's; empty
+    // when none has one. Whether they are on or not (the features build both versions).
+    std::filesystem::path packFile(const std::string &name);
+    // Where the port writes its own images (exists when enabled()).
+    const std::filesystem::path &generatedDir();
+
+    // The replacement name of a 128-texel-wide-or-more PSMT8 texture (TBW = width / 64) as the game uploads it: the
+    // payload as the PSMCT32 image the game sends (ctWidth x ctHeight words, TBW ctWidth / 64, row-major), its CLUT as
+    // the 16x16 PSMCT32 CSM1 block the game sends (1 KB). TCC on (the 0x4000 bit PCSX2's dumps of this game carry).
+    // Checked against the pack's names for the radar (9c64c8261344d14c-82a523a12b163049-000061d3) and both prompt sheets.
+    std::string name8(const uint8_t *payload, int ctWidth, int ctHeight, const uint8_t *clut, int width, int height);
+    // The same for a 128x128 PSMT4 texture (TBW 2) uploaded as one CT32 64x32 page (payload 0x2000 bytes), its CLUT the
+    // 16 entries in index order (64 bytes). Checked against the pack's name of the cannon game's crates
+    // (974a46b6a4ad4f41-6b4b15d5c8a2cda4-00005dd4).
+    std::string name4(const uint8_t *payload, const uint8_t *clut16);
+    // The same for a PSMT8 texture the game uploads as PSMT8 (a TIM2's pixels as stored: width x height indices,
+    // row-major, TBW = width / 64, width 128 or more), its CLUT as stored (the 16x16 CSM1 block, 1 KB). Checked against
+    // the pack's name of the tutorials' stick sheet (432ba500d8d45a46-6d99a9e671d37be4-000059d3).
+    std::string name8Linear(const uint8_t *indices, const uint8_t *clut, int width, int height);
+    // A PSMT8 texture uploaded as PSMCT32 (as name8): the width x height indices (row-major) the payload (ctWidth x
+    // ctHeight words) leaves in GS memory, and back.
+    void unpack8(const uint8_t *payload, int ctWidth, int ctHeight, int width, int height, uint8_t *indices);
+    void pack8(const uint8_t *indices, int width, int height, int ctWidth, int ctHeight, uint8_t *payload);
+
+    // RGBA8 images (the pack's PNGs keep the PS2's alpha scale: 0x80 = opaque). Load: false when the file is not a
+    // readable PNG. Save writes a PNG.
+    struct Image
+    {
+        int width = 0, height = 0;
+        std::vector<uint8_t> rgba;
+    };
+    bool loadPng(const std::filesystem::path &path, Image &out);
+    bool savePng(const std::filesystem::path &path, const Image &image);
+    // An RGB8 image (width x height x 3 bytes) as a PNG without alpha (the painted character textures' images, as the
+    // Python tools save them).
+    bool saveRgbPng(const std::filesystem::path &path, int width, int height, const std::vector<uint8_t> &rgb);
+}

@@ -1,0 +1,103 @@
+[general]
+# r022.rel (SNR2 DLL, "..\PS2_EE_Release\r022.elf") statically linked at 0x00799080 by
+#   python -I tools/snr2/gen_modules.py r022   (= tools/snr2/snr2.py emit r022 --base 0x799080)
+# and recompiled by 'python -I build.py modules r022' into build/snr2/gen/r022, then packed into
+# generated_modules/r022/ (never generated/). Class 'room': slot heap 0x799000/0xF000 (cRelSys_loadSlot ReadAlloc, ra 0x2BE5A0, redirected from heap D 0x754220).
+# The generated code is valid only at that base (literal PCs/return addresses), checked at link time by
+# src/kamite/function_hooks.cpp (name + base + code sha256).
+# Paths are relative to this file; build.py modules makes them absolute.
+input = "../../build/snr2/out/r022/r022.elf"
+output = "../../build/snr2/gen/r022"
+single_file_output = false
+output_worker_threads = 4
+# 62 routine starts from snr2.py. Authoritative.
+ghidra_output = "../../build/snr2/out/r022/r022_functions.csv"
+ghidra_map_merge = true
+patch_syscalls = false
+patch_cop0 = false
+patch_cache = false
+auto_stub_by_name = false
+direct_tail_calls = false
+skip = []
+stubs = []
+# No runtime relocations: every import resolves to a boot .sndata export at static-link time
+# (r022_runtime_relocations.csv has 0 rows).
+
+# 60 FPS family 1 (census Nov 2): cR022::move state 8, +0xD4 = 15 frames, waited out with the 15-frame fade.
+[[patches.hooks]]
+address = "0x007998DC"
+hook = "km_fps60_countdown_a0v0"
+flag = "fps60"
+replace = true
+
+
+# 60 FPS, the game's results screen (Nov 19; claude/framerate-sheet.md, "Menus in the room DLLs"): cR022's sections
+# slide in 80 a frame and roll their numbers (+1 the time, +5 kills / continues, +2 deaths, +1 the level) like r021's.
+# The slides: 80 -> 40 a vblank.
+[[patches.conditional]]
+address = "0x00799A1C"
+value = "0x3C014220"
+flag = "fps60"
+k = ["0x41D55555", "0x41A00000", "0x41800000", "0x41555555", "0x4136DB6E", "0x41200000"]  # k = 3..8: c/k (constant from 0x799A1C)
+
+[[patches.conditional]]
+address = "0x00799B54"
+value = "0x3C014220"
+flag = "fps60"
+k = ["0x41D55555", "0x41A00000", "0x41800000", "0x41555555", "0x4136DB6E", "0x41200000"]  # k = 3..8: c/k (constant from 0x799B54)
+
+[[patches.conditional]]
+address = "0x00799DC8"
+value = "0x3C014220"
+flag = "fps60"
+k = ["0x41D55555", "0x41A00000", "0x41800000", "0x41555555", "0x4136DB6E", "0x41200000"]  # k = 3..8: c/k (constant from 0x799DC8)
+
+[[patches.conditional]]
+address = "0x0079A30C"
+value = "0x3C014220"
+flag = "fps60"
+k = ["0x41D55555", "0x41A00000", "0x41800000", "0x41555555", "0x4136DB6E", "0x41200000"]  # k = 3..8: c/k (constant from 0x79A30C)
+
+[[patches.conditional]]
+address = "0x0079A3F4"
+value = "0x3C014220"
+flag = "fps60"
+k = ["0x41D55555", "0x41A00000", "0x41800000", "0x41555555", "0x4136DB6E", "0x41200000"]  # k = 3..8: c/k (constant from 0x79A3F4)
+
+[[patches.conditional]]
+address = "0x0079A5AC"
+value = "0x3C014220"
+flag = "fps60"
+k = ["0x41D55555", "0x41A00000", "0x41800000", "0x41555555", "0x4136DB6E", "0x41200000"]  # k = 3..8: c/k (constant from 0x79A5AC)
+
+[[patches.conditional]]
+address = "0x0079AFA0"
+value = "0x3C014220"
+flag = "fps60"
+k = ["0x41D55555", "0x41A00000", "0x41800000", "0x41555555", "0x4136DB6E", "0x41200000"]  # k = 3..8: c/k (constant from 0x79AFA0)
+
+# The rolls once per 30 FPS frame (see r021.toml): ClearTime 2, EM_LV 2 (kills) and 3 (the level), Continue 2,
+# Dead_man 2. The press tests after each switch still run every vblank.
+[[patches.hooks]]
+address = "0x00799AE0"
+hook = "km_fps60_result_gate_s0_2"
+flag = "fps60"
+replace = true
+
+[[patches.hooks]]
+address = "0x00799D44"
+hook = "km_fps60_result_gate_s4_23"
+flag = "fps60"
+replace = true
+
+[[patches.hooks]]
+address = "0x0079A390"
+hook = "km_fps60_result_gate_s1_2"
+flag = "fps60"
+replace = true
+
+[[patches.hooks]]
+address = "0x0079A548"
+hook = "km_fps60_result_gate_s1_2"
+flag = "fps60"
+replace = true
