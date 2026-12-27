@@ -1,9 +1,9 @@
 {
-  "versionCode": 8,
-  "version": "Alpha 07",
-  "tag": "android-alpha07",
-  "apk": "Double-Impact-Android-alpha07.apk",
-  "size": 82969699,
-  "sha256": "14c001a3c4e0a0b716344716a27ae013d9ad4e93a3fa0148d69646a7486d7266",
-  "notes": "A Alpha 07 prepara o launcher para a nova assinatura do Double Impact. Instale por cima e reabra o aplicativo. Não desinstale o jogo."
+  "versionCode": 9,
+  "version": "Alpha 08",
+  "tag": "android-alpha08",
+  "apk": "Double-Impact-Android-alpha08.apk",
+  "size": 82973795,
+  "sha256": "4a91904d0264b200a46665303c239c5c215b93e7213d3d968e647666fda24c63",
+  "notes": "Nova assinatura Double Impact no Android 13 ou superior e melhorias na verificação de atualizações. Instale por cima e reabra o app."
 }
