@@ -9,12 +9,10 @@ disc (the APK is then named -stub and cannot play).
 Needs the Android SDK (ANDROID_HOME) with an NDK, build-tools and the Android 35 platform, a JDK (JAVA_HOME, or javac on
 the PATH), CMake, Ninja and a compiler for this machine (gpu_shaderc runs here while the game builds). SDL3 is the
 platform layer: its Java (SDLActivity) and tools/android/java are compiled by javac and dexed by d8, no Gradle; aapt2 links
-the manifest and the assets, zipalign and apksigner finish the APK. The debug key it is signed with is made once in
-build/android/ and never leaves it.
-
-Output: build/android/GHR-<version>-android-test.apk. It installs beside any other build (its own package name); its
-first screen (TestActivity) says what it needs and has a button for each run.
-
+the manifest and the assets, zipalign and apksigner finish the APK.
+Local builds use a separate development key. The package ID must remain stable for upgrades.
+Official builds use DI_SIGN_MODE=bridge (Alpha 07) or release (Alpha 08) with DI_KEY_DIR.
+Release signing additionally reads DI_PASS from the environment. Never commit signing material.
 After the build script of Chizuui's Android fork (github.com/Chizuui/God-Hand-Rearmed, GPL-3.0).
 """
 
@@ -35,7 +33,7 @@ SHADERC = BUILD / "host-shaderc"
 ABI = "arm64-v8a"
 MIN_SDK = 30  # Android 11: All files access; the handhelds this is for run 13
 TARGET_SDK = 35
-PACKAGE = "io.github.morebs.doubleimpact.test"  # not a release's name: a test build never takes its place
+PACKAGE = "io.github.morebs.doubleimpact.test"
 EXE = ".exe" if os.name == "nt" else ""
 
 MANIFEST = """<?xml version="1.0" encoding="utf-8"?>
@@ -52,8 +50,6 @@ MANIFEST = """<?xml version="1.0" encoding="utf-8"?>
                  android:appCategory="game" android:extractNativeLibs="true" android:allowBackup="false">
         <provider android:name=".UpdateProvider" android:authorities="{package}.update"
             android:exported="false" android:grantUriPermissions="true" />
-        <!-- simpleperf over adb on this build without root -->
-        <profileable android:shell="true" />
         <activity android:name=".TestActivity" android:exported="true"
                   android:screenOrientation="sensorLandscape"
                   android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
@@ -193,8 +189,16 @@ def sdl_java():
     return files
 
 
+MODE = os.environ.get("DI_SIGN_MODE", "local")
+if MODE not in ("local", "bridge", "release"):
+    fail("Unknown DI_SIGN_MODE")
+ALPHA = 8 if MODE == "release" else 7
+
 def dex(work, platform):
     sources = sdl_java() + sorted((ROOT / "tools/android/java").rglob("*.java"))
+    version = work / "BuildVersion.java"
+    version.write_text(f'package {PACKAGE}; final class BuildVersion {{ static final String ALPHA="{ALPHA:02d}"; }}')
+    sources.append(version)
     classes = work / "classes"
     run([java("javac"), "--release", "11", "-Xlint:-options", "-encoding", "UTF-8", "-classpath", platform, "-d", classes, *sources])
     # as a jar: the class files' names hold '$', and on Windows they are too many for one command line
@@ -235,7 +239,7 @@ def package():
     unaligned = work / "unaligned.apk"
     run([tool("aapt2"), "link", "-o", unaligned, "--manifest", work / "AndroidManifest.xml", "-I", platform,
          "-A", work / "assets", "-R", launcher_icon(work), "--min-sdk-version", MIN_SDK, "--target-sdk-version", TARGET_SDK,
-         "--version-code", 7, "--version-name", "0.6-alpha"])
+         "--version-code", ALPHA+1, "--version-name", f"0.{ALPHA}-alpha"])
     classes = dex(work, platform)
     host = "windows-x86_64" if os.name == "nt" else "linux-x86_64"
     strip = ndk() / "toolchains/llvm/prebuilt" / host / "bin" / f"llvm-strip{EXE}"
@@ -249,13 +253,23 @@ def package():
         fail(f"not in the APK: {missing[:5]} ({len(missing)} in all)")
     aligned = work / "aligned.apk"
     run([tool("zipalign"), "-P", "16", "-f", "4", unaligned, aligned])
-    keystore = BUILD / "debug.keystore"
+    keys = Path(os.environ["DI_KEY_DIR"]) if MODE != "local" else BUILD
+    keystore = keys / ("legacy.keystore" if MODE != "local" else "local-only.keystore")
+    if MODE != "local" and (not keystore.is_file() or (BIN / "STUB-GAME-CODE.txt").exists()):
+        fail("Official build requires the existing legacy key and real game code.")
     if not keystore.exists():
         run([java("keytool"), "-genkeypair", "-keystore", keystore, "-storepass", "android", "-keypass", "android", "-alias", "ghr",
              "-keyalg", "RSA", "-keysize", "2048", "-validity", "10000", "-dname", "CN=GHR debug"])
     stub = "-stub" if (BIN / "STUB-GAME-CODE.txt").exists() else ""
-    apk = BUILD / f"Double-Impact-Android-alpha06{stub}.apk"
-    run([tool("apksigner"), "sign", "--ks", keystore, "--ks-pass", "pass:android", "--ks-key-alias", "ghr", "--out", apk, aligned])
+    suffix = "-local" if MODE == "local" else ""
+    apk = BUILD / f"Double-Impact-Android-alpha{ALPHA:02d}{stub}{suffix}.apk"
+    sign = [tool("apksigner"), "sign", "--ks", keystore, "--ks-pass", "pass:android", "--ks-key-alias", "ghr"]
+    if MODE == "release":
+        if not os.environ.get("DI_PASS"):
+            fail("Missing signing credential")
+        sign += ["--next-signer", "--ks", keys / "DoubleImpact.p12", "--ks-pass", "env:DI_PASS",
+                 "--ks-key-alias", "doubleimpact", "--lineage", keys / "lineage.bin", "--rotation-min-sdk-version", "33"]
+    run(sign + ["--out", apk, aligned])
     run([tool("apksigner"), "verify", "--verbose", apk])
     print(f"{apk} ({apk.stat().st_size >> 20} MB, {len(files)} resource files{', STAND-IN game code' if stub else ''})")
 

@@ -15,7 +15,7 @@ import org.json.JSONObject;
 // Android releases are independent of the desktop updater.
 final class Updates {
     static final String REPO="ReinaldoSM/God-Hand-Double-Impact-Android";
-    static final String FEED="https://raw.githubusercontent.com/"+REPO+"/main/latest.json";
+    static final String FEED="https://raw.githubusercontent.com/"+REPO+"/main/latest-v2.json";
     static final String RELEASES="https://github.com/"+REPO+"/releases/download/";
     final TestActivity app;
     String notes="",version="",status="",digest,url;
@@ -67,7 +67,10 @@ final class Updates {
                 JSONObject j;
                 try{j=manifest(FEED+"?t="+System.currentTimeMillis()/60000);}
                 catch(Exception unavailable){
-                    j=manifest("https://api.github.com/repos/"+REPO+"/contents/latest.json?ref=main");
+                    try{j=manifest("https://api.github.com/repos/"+REPO+"/contents/latest-v2.json?ref=main");}
+                    catch(FileNotFoundException pending){
+                        j=manifest("https://raw.githubusercontent.com/"+REPO+"/main/latest.json");
+                    }
                 }
                 PackageInfo self=app.getPackageManager().getPackageInfo(app.getPackageName(),0);
                 code=j.getLong("versionCode");
@@ -137,8 +140,7 @@ final class Updates {
                 PackageInfo here=pm.getPackageInfo(app.getPackageName(),PackageManager.GET_SIGNING_CERTIFICATES);
                 PackageInfo next=pm.getPackageArchiveInfo((part==null?f:part).getPath(),PackageManager.GET_SIGNING_CERTIFICATES);
                 if(next==null||!here.packageName.equals(next.packageName)||next.getLongVersionCode()!=code||
-                   code<=here.getLongVersionCode()||!Arrays.equals(here.signingInfo.getApkContentsSigners(),
-                   next.signingInfo.getApkContentsSigners()))throw new SecurityException();
+                   code<=here.getLongVersionCode()||!trusted(here.signingInfo,next.signingInfo))throw new SecurityException();
                 if(part!=null && !part.renameTo(f))throw new IOException();
                 ui(()->{busy=false;ready=true;status="Atualização verificada. Toque em Instalar.";});
             }catch(Exception e){
@@ -147,6 +149,24 @@ final class Updates {
             }
         finally{if(part!=null)part.delete();}
         },"AndroidPackage").start();
+    }
+    private static final String LEGACY="0bc77bc40de4cc0b291d230fcd34f4ffeb816cd361f296f92aec41f49816f4e8";
+    private static final String PRODUCTION="aaeb4a3ce414372c12d8c837ceb2c631413d511bef21bbe2cf5fad4978dfb216";
+    private static String fingerprint(Signature signer)throws Exception{
+        byte[] hash=MessageDigest.getInstance("SHA-256").digest(signer.toByteArray());
+        StringBuilder hex=new StringBuilder();
+        for(byte v:hash)hex.append(String.format(Locale.ROOT,"%02x",v&255));
+        return hex.toString();
+    }
+    // Alpha 07 is the legacy-signed bridge. Never accept a reverse rotation.
+    private static boolean trusted(SigningInfo here,SigningInfo next)throws Exception{
+        if(here==null||next==null||here.hasMultipleSigners()||next.hasMultipleSigners())return false;
+        Signature[] current=here.getApkContentsSigners(),candidate=next.getApkContentsSigners();
+        if(current==null||candidate==null||current.length!=1||candidate.length!=1)return false;
+        if(Arrays.equals(current,candidate))return true;
+        if(!LEGACY.equals(fingerprint(current[0]))||!PRODUCTION.equals(fingerprint(candidate[0])))return false;
+        Signature[] chain=next.getSigningCertificateHistory();
+        return chain!=null && chain.length==2 && chain[0].equals(current[0]) && chain[1].equals(candidate[0]);
     }
     void install(){
         try{

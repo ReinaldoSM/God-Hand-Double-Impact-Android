@@ -79,7 +79,7 @@ public class TestActivity extends Activity {
         for(int i=0;i<2;i++)skin[i]=Math.max(0,Math.min(11,prefs.getInt("skin"+i,skin[i])));
         skipIntro=prefs.getBoolean("skipIntro",false);
         scale=Math.max(1,Math.min(3,prefs.getInt("scale",1)));
-
+        
         fxaa=prefs.getBoolean("fxaa",false);
         depth=prefs.getBoolean("depth",false);
         filtering=prefs.getInt("filter",1);
@@ -144,7 +144,7 @@ public class TestActivity extends Activity {
     }
     void refresh(){
         main.removeAllViews();options.removeAllViews();
-        label(main,"GOD HAND    /    ANDROID   ALPHA 06",14,GOLD,true);
+        label(main,"GOD HAND    /    ANDROID   ALPHA "+BuildVersion.ALPHA,14,GOLD,true);
         TextView logo=label(main,"DOUBLE IMPACT",34,PAPER,true);
         logo.setSingleLine();logo.setAutoSizeTextTypeUniformWithConfiguration(17,38,1,android.util.TypedValue.COMPLEX_UNIT_SP);
         logo.setShadowLayer(2f,0,px(2),0xff8c2915);
