@@ -397,12 +397,12 @@ struct Mesh
                         v.joints[1] = v.pos.x < 0 ? 18 : 22;
                         v.weights[0] = 1 - .23f * hem;
                         v.weights[1] = .23f * hem;
-                        if (id == 3)
+                        if (id == 3 || id == 11)
                         {
                             v.pos.x *= 1 + .55f * hem;
                             v.pos.z = v.pos.z * (1 + .33f * hem) - .055f * hem;
                         }
-                        else
+                        else if(id!=0)
                         {
                             v.pos.x = v.pos.x * (1 + .68f * hem) - .115f * hem * hem;
                             v.pos.z -= .17f * hem;
@@ -438,7 +438,7 @@ struct Mesh
     {
         add(Block{body}, false);
         unsigned cloth = unsigned(vertices.size()), seam = unsigned(indices.size());
-        if (id != 2 && id < 4)
+        if ((id != 2 && id < 4) || id==11)
             add(Block{coat}, true);
         auto mot = rig.motion.data;
         require(mot_sample::valid(mot.data(), mot.size()));
@@ -480,9 +480,24 @@ struct Mesh
                     p.z += wave * std::max(0.f, 1.1f - p.y);
                 require(std::abs(p.x) < 8 && std::abs(p.y) < 8 && std::abs(p.z) < 8);
             }
+            if(id==0){
+                // Smooth clearance around the animated thighs. Preserve the front
+                // opening and taper to the existing belt without splitting panels.
+                for(unsigned i=cloth;i<pose.size();++i){
+                    auto& v=pose[i];
+                    const float w=std::clamp((1.14f-v.y)/.14f,0.f,1.f);
+                    const float x=(v.x+.018f)/.205f,z=(v.z-.045f)/.300f;
+                    const float radius=std::sqrt(std::sqrt(x*x*x*x+z*z*z*z));
+                    if(radius>.001f && radius<1.f){
+                        const float scale=1+w*(1/radius-1);
+                        v.x=(v.x+.018f)*scale-.018f;
+                        v.z=(v.z-.045f)*scale+.045f;
+                    }
+                }
+            }
             write(pose);
         }
-        if (id == 3)
+        if (id == 0 || id == 3 || id == 11)
         {
             out.write("FACE", 4);
             out.write(reinterpret_cast<char *>(&seam), 4);
@@ -504,7 +519,7 @@ inline bool ensure(int id, const Bytes &body, const Bytes &coat)
     auto dest = dir / ("coop" + std::to_string(id) + ".mesh");
     auto tmp = dest;
     tmp += ".tmp";
-    const uint64_t key = digest(coat.data(), coat.size(), digest(body.data(), body.size())) ^ (id>=5?0x43500003ULL:0x43500001ULL);
+    const uint64_t key = digest(coat.data(), coat.size(), digest(body.data(), body.size())) ^ (id==0?0x43500007ULL:id>=5?0x43500003ULL:0x43500001ULL);
     {
         std::ifstream in(dest, std::ios::binary | std::ios::ate);
         auto size = in.tellg();

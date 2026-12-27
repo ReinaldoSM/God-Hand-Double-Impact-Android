@@ -44,6 +44,7 @@ MANIFEST = """<?xml version="1.0" encoding="utf-8"?>
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.hardware.gamepad" android:required="false" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- controller rumble (SDL) -->
     <uses-permission android:name="android.permission.VIBRATE" />
@@ -234,7 +235,7 @@ def package():
     unaligned = work / "unaligned.apk"
     run([tool("aapt2"), "link", "-o", unaligned, "--manifest", work / "AndroidManifest.xml", "-I", platform,
          "-A", work / "assets", "-R", launcher_icon(work), "--min-sdk-version", MIN_SDK, "--target-sdk-version", TARGET_SDK,
-         "--version-code", 5, "--version-name", "0.4-alpha"])
+         "--version-code", 7, "--version-name", "0.6-alpha"])
     classes = dex(work, platform)
     host = "windows-x86_64" if os.name == "nt" else "linux-x86_64"
     strip = ndk() / "toolchains/llvm/prebuilt" / host / "bin" / f"llvm-strip{EXE}"
@@ -253,7 +254,7 @@ def package():
         run([java("keytool"), "-genkeypair", "-keystore", keystore, "-storepass", "android", "-keypass", "android", "-alias", "ghr",
              "-keyalg", "RSA", "-keysize", "2048", "-validity", "10000", "-dname", "CN=GHR debug"])
     stub = "-stub" if (BIN / "STUB-GAME-CODE.txt").exists() else ""
-    apk = BUILD / f"Double-Impact-Android-alpha04{stub}.apk"
+    apk = BUILD / f"Double-Impact-Android-alpha06{stub}.apk"
     run([tool("apksigner"), "sign", "--ks", keystore, "--ks-pass", "pass:android", "--ks-key-alias", "ghr", "--out", apk, aligned])
     run([tool("apksigner"), "verify", "--verbose", apk])
     print(f"{apk} ({apk.stat().st_size >> 20} MB, {len(files)} resource files{', STAND-IN game code' if stub else ''})")

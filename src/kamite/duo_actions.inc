@@ -60,8 +60,8 @@
             duo.localDoor=true;
             KM_INFO(Game,"Local door paired "<<std::hex<<duo.room<<" pc="<<cpu.pc);
         }
-        // cSceAt's per-entry test. Retry only manual interactions, never
-        // advance the scenario a second time or re-run an automatic trigger.
+        // Merge spatial probes before cSceAt updates its single occupancy
+        // history. Only manual interactions transfer control of the prompt.
         GuestFunction areaProbe=nullptr;
         uint32_t secondArea=0;
         GuestFunction panelCheck=nullptr;
@@ -78,7 +78,7 @@
                 return areaProbe(r,c,rt);
             secondArea=0;
             const auto e=GPR_U32(c,5),forward=GPR_U32(c,6),center=GPR_U32(c,7);
-            if(!inRam(e,0x68)||!(r[e+0x3b]&8)||ghview::cannonGame||ghview::paused[1]||
+            if(!inRam(e,0x68)||ghview::cannonGame||ghview::paused[1]||
                !inRam(forward,16)||!inRam(center,16)||center!=forward+16||
                ghview::script(rd32(r,0x747a84)))return areaProbe(r,c,rt);
             if(duo.ticks==90 && std::getenv("GHR_DUO_TEST"))
@@ -92,6 +92,11 @@
                std::getenv("GHR_DUO_TEST")){
                 secondArea=e;SET_GPR_U32(c,2,1);return;
             }
+            // Merge occupancy before the game computes enter/leave edges.
+            // Automatic events run once on the shared scenario, never as P2 prompts.
+            const bool manual=(r[e+0x3b]&8)!=0;
+            if(!manual && (duo.room<0x100 || duo.room>0x806 ||
+                duo.room!=rd16(r,0x747a50) || GPR_U32(c,2)))return;
             // Both in range: allow P2 to claim the interaction with B.
             // On a simultaneous press P1 retains the original offer.
             if(c->pc!=0x2c17cc || (GPR_U32(c,2) && !ghview::paused[0] &&
@@ -108,6 +113,19 @@
                 float origin=rdf(r,p+i*4)+(i==1?0.4f:0.f);
                 wrf(r,center+i*4,origin);
                 wrf(r,forward+i*4,origin+(i==0?std::sin(yaw):i==2?std::cos(yaw):0.f));
+            }
+            if(!manual){
+                areaProbe(r,&cpu,rt);
+                if(cpu.pc==0x2c17cc && GPR_U32((&cpu),2)==1){
+                    SET_GPR_U32(c,2,1);
+                    if(!(rd32(r,e+0x50)&0x40000000u) && rd32(r,e+0x3c)){
+                        duo.areaTick=duo.ticks;
+                        duo.areaPlayer=duo.two;
+                    }
+                    if(std::getenv("GHR_DUO_TEST") && !(rd32(r,e+0x50)&0x40000000u))
+                        KM_INFO(Game,"P2 area room="<<std::hex<<duo.room<<" node="<<e<<" type="<<unsigned(r[e+0x35])<<" callback="<<rd32(r,e+0x3c));
+                }
+                return;
             }
             PadScope pad(r);
             areaProbe(r,&cpu,rt);
@@ -715,14 +733,39 @@
         // A room may contain both a solo cannon and a normal co-op encounter.
         // r501 CannonTask enters the soft event at 79a320, then sets done (+38c).
         uint32_t shipGame=0;
-        GuestFunction softBegin=nullptr,softEnd=nullptr,openSwitch=nullptr;
+        GuestFunction softBegin=nullptr,softEnd=nullptr,openSwitch=nullptr,closeSwitch=nullptr;
+        struct SwitchView {
+            uint8_t* flag;uint8_t saved;
+            SwitchView(uint8_t*r,unsigned obj):flag(r+obj+0x763),saved(*flag){*flag=0;}
+            ~SwitchView(){*flag=saved;}
+        };
+        GuestFunction endSwitchView=nullptr;
+        void switchViewEnd(uint8_t*r,R5900Context*c,PS2Runtime*rt){
+            const auto obj=GPR_U32(c,4);
+            auto it=duo.localSwitches.find(obj);
+            if(c->pc!=0x1a4cf8 || it==duo.localSwitches.end() || !inRam(obj,0x79e) ||
+               duo.room!=rd16(r,0x747a50) || it->second!=rd32(r,obj+0x214))
+                return endSwitchView(r,c,rt);
+            SwitchView view(r,obj);
+            endSwitchView(r,c,rt);
+            duo.localSwitches.erase(obj);
+            if(std::getenv("GHR_DUO_TEST"))KM_INFO(Game,"P2 switch finished room="<<std::hex<<duo.room<<" open="<<int(r[obj+0x761]));
+        }
         void switchPass(uint8_t*r,R5900Context*c,PS2Runtime*rt){
             auto obj=GPR_U32(c,4);
-            bool eligible=c->pc==0x1a4d48 && pairReady(r) && inRam(obj,0x764) &&
-                !r[obj+0x761] && r[obj+0x762]!=1 && !r[obj+0x760];
+            const bool closing=c->pc==0x1a4da8;
+            auto dispatch=closing?closeSwitch:openSwitch;
+            bool eligible=(closing || c->pc==0x1a4d48) && pairReady(r) && obj && inRam(obj,0x764) &&
+                duo.room==rd16(r,0x747a50) && r[obj+0x761]==unsigned(closing) && r[obj+0x762]!=1 && !r[obj+0x760];
             bool second=rd32(r,genePtr)==duo.two;
-            openSwitch(r,c,rt);
-            if(eligible && r[obj+0x760]){
+            // Use the object's native no-subcamera mode for remote switches.
+            // Keep both split views running. No synthetic open or story flags.
+            if(eligible && second && r[obj+0x763]){
+                SwitchView view(r,obj);
+                dispatch(r,c,rt);
+                if(r[obj+0x760])duo.localSwitches[obj]=rd32(r,obj+0x214);
+            }else dispatch(r,c,rt);
+            if(eligible && !closing && r[obj+0x760]){
                 pilot.claim(duo.room,second);
                 if(std::getenv("GHR_DUO_TEST"))KM_INFO(Game,"Switch accepted P"<<(second?2:1)<<" room="<<std::hex<<duo.room);
             }
@@ -730,6 +773,11 @@
         template<bool enter> void softEvent(uint8_t*r,R5900Context*c,PS2Runtime*rt){
             auto call=enter?softBegin:softEnd;
             if(c->pc!=(enter?0x2c39b0u:0x2c3c10u) || !pairReady(r))return call(r,c,rt);
+            ghview::arrival={};
+            // A short automatic event can start several ticks after its trigger.
+            duo.scenePlayer=enter && duo.areaPlayer==duo.two && duo.ticks-duo.areaTick<=15 &&
+                duo.room==rd16(r,0x747a50) ? duo.two : 0;
+            duo.areaPlayer=0;
             // r301 79a248: event 6 spawns enemies 5 and 6. The release at
             // 79a380 immediately precedes the barrier closing at 79a38c.
             if(!enter && duo.room==0x301 && rd16(r,0x747a50)==0x301 && GPR_U32(c,31)==0x79a388){
@@ -816,8 +864,7 @@
                 duo.manual.erase(task);
                 if((!shared || readingTask(cb)) && duo.manualDepth && cb && inRam(task,0x58) && pairReady(r) &&
                    rd32(r,genePtr)==duo.two && (readingTask(cb) || personalJump(duo.room,cb) || rd32(r,task)==rd32(r,0x3c2f84)+0x1c)){
-                    if(readingTask(cb))duo.readSerial=readingSerial.load();
-                    duo.manual[task]={cb,GPR_U32(c,6),duo.two,duo.room};
+                    duo.manual[task]={cb,GPR_U32(c,6),duo.two,duo.room,readingSerial.load()};
                     if(std::getenv("GHR_DUO_TEST"))KM_INFO(Game,"Manual P2 task "<<std::hex<<task<<" callback="<<cb);
                 }
             }
@@ -837,13 +884,13 @@
                 // No player substitution for shared camera / scene teardown.
                 const auto serial=readingSerial.load();
                 auto cmd=padBase+0x1a0;
-                const bool confirm=serial!=duo.readSerial;
-                duo.readSerial=serial;
-                struct RestoreConfirm {
-                    uint8_t* ram;unsigned addr,added;
-                    ~RestoreConfirm(){if(added)wr32(ram,addr,rd32(ram,addr)&~added);}
-                } restore{r,cmd,confirm?(0x10000000u & ~rd32(r,cmd)):0u};
-                if(confirm)wr32(r,cmd,rd32(r,cmd)|restore.added);
+                const bool confirm=serial!=entry.readSerial;
+                it->second.readSerial=serial;
+                // The reader wakes on its own EE thread after stepManual returns.
+                // Leave the edge for that pad frame, like the native P1 poll.
+                // The next input poll rebuilds the command mask.
+                if(confirm && (rd32(r,0x747a84)&0x10000u))
+                    wr32(r,cmd,rd32(r,cmd)|0x10000000u);
                 HeatScope heat(r,entry.callback==0x1a6af8 && companion.ready);
                 stepManual(r,c,rt);
                 if(std::getenv("GHR_DUO_TEST") && (confirm || !rd16(r,task+12)))
@@ -1065,6 +1112,15 @@
             if(addr==0x1c0678 && r[obj+0x674] && duo.pickups.count(obj))useTwo=duo.pickups[obj];
             else if(addr==0x1c0678)duo.pickups[obj]=useTwo;
             if(int holder=carrierOf(r,obj);holder>=0)useTwo=holder!=0;
+            // Keep the initiating pad through the object's animation, even if
+            // the other actor walks closer. Release at the native camera end.
+            if constexpr(addr==0x1a4650){
+                auto it=duo.localSwitches.find(obj);
+                if(it!=duo.localSwitches.end()){
+                    if(it->second==rd32(r,obj+0x214) && rds16(r,duo.two+0x54a)>0)useTwo=true;
+                    else if(it->second!=rd32(r,obj+0x214))duo.localSwitches.erase(it);
+                }
+            }
             FreeActor allowOffer(r,useTwo,obj);
             if(!useTwo || rd32(r,genePtr)==duo.two)return fn(r,c,rt);
             PadScope scope(r);

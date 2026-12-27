@@ -1,4 +1,6 @@
 // God Hand: Double Impact | Morebs | 2026-12-17 | Added in this modified distribution | GPL-3.0
+#include <map>
+#include <array>
 #include "imgui_internal.h"
 #include "kamite/skins.h"
 #include "kamite/coop_preview.h"
@@ -11,6 +13,31 @@ struct Mesh {
     std::vector<ImVec2> uv;
     std::vector<unsigned short> indices;
     std::vector<unsigned> atlas;
+    std::vector<unsigned char> paired;
+    // Gene has coplanar front/back triangles with different UVs. Mark only
+    // reversed pairs, so genuinely single-sided geometry keeps both views.
+    void findPairs(){
+        paired.assign(indices.size()/3,0);
+        using Point=std::array<float,9>;
+        std::vector<Point> keys(uv.size());
+        for(size_t i=0;i<keys.size();++i){
+            unsigned j=0;
+            for(auto frame:{0u,frames/2,frames-1}){
+                const auto &v=pose[frame*keys.size()+i];
+                keys[i][j++]=v.x;keys[i][j++]=v.y;keys[i][j++]=v.z;
+            }
+        }
+        std::map<std::array<Point,3>,size_t> seen;
+        for(size_t k=0;k<indices.size();k+=3){
+            std::array<Point,3> face{keys[indices[k]],keys[indices[k+1]],keys[indices[k+2]]};
+            std::rotate(face.begin(),std::min_element(face.begin(),face.end()),face.end());
+            if(face[0]==face[1] || face[0]==face[2] || face[1]==face[2])continue;
+            seen.emplace(face,k/3);
+            std::swap(face[1],face[2]);
+            auto rev=seen.find(face);
+            if(rev!=seen.end())paired[k/3]=paired[rev->second]=1;
+        }
+    }
     unsigned frames{}, singleSidedFrom{};
     float duration{};
     int current=-1;
@@ -23,7 +50,7 @@ struct Mesh {
         try {
             kamite::coop_preview::Mesh baked{};
             baked.id=id;
-            baked.bake(in,id>=5?duoskin::extra[id-5]:duoskin::packs[id][0],duoskin::packs[id>=5?4:id][1]);
+            baked.bake(in,id==11?duoskin::azelBody:id>=5?duoskin::extra[id-5]:duoskin::packs[id][0],id==11?duoskin::azelCoat:duoskin::packs[id>=5?4:id][1]);
             in.seekg(0);
         } catch(const std::exception &e){
             std::fprintf(stderr,"Skin Select %d: %s\n",id,e.what());
@@ -41,9 +68,10 @@ struct Mesh {
         singleSidedFrom=count;
         char tag[4];
         unsigned start=0;
-        if(id==3 && in.read(tag,4) && !memcmp(tag,"FACE",4) &&
+        if((id==0 || id==3 || id==11) && in.read(tag,4) && !memcmp(tag,"FACE",4) &&
            in.read((char*)&start,4) && start<count && start%3==0)
             singleSidedFrom=start;
+        if(id==0)findPairs();
         atlas.swap(pixels);
         if(std::getenv("GHR_TEST_WARDROBE"))fprintf(stderr,"Wardrobe mesh %d loaded %u vertices\n",id,n);
         return true;
@@ -74,7 +102,7 @@ struct Mesh {
             const float det=bx*cy-by*cx;
             // Projection flips Y. Only draw the facing side of Devilhand's
             // coat, otherwise its red lining covers the outside at equal depth.
-            if(fabsf(det)<.0001f || (k>=singleSidedFrom && det>0))continue;
+            if(fabsf(det)<.0001f || ((k>=singleSidedFrom || (!paired.empty() && paired[k/3])) && det>0))continue;
             const int left=std::max(0,int(std::min({a.x,b.x,c.x})));
             const int right=std::min(W-1,int(std::max({a.x,b.x,c.x})));
             const int top=std::max(0,int(std::min({a.y,b.y,c.y})));
@@ -132,6 +160,26 @@ static void render(){
     bool show=false,done[2]{};
     int sel[2]{};
     duoskin::overlayReady=true;
+    for(int side=0;side<2;++side){
+        unsigned hint=duoskin::pauseHint[side].load();
+        if(!hint)continue;
+        auto size=ImGui::GetIO().DisplaySize;
+        float f=size.y*.024f;
+        auto dl=ImGui::GetForegroundDrawList();
+        auto text=[&](float y,const char* str){
+            auto font=fontUI?fontUI:ImGui::GetFont();
+            float width=font->CalcTextSizeA(f,1e5f,0,str).x;
+            float x=(size.x-width)*.5f;
+            y=(side+y)*size.y*.5f;
+            dl->AddRectFilled({x-10,y-3},{x+width+10,y+f+3},IM_COL32(15,9,4,232),4);
+            dl->AddText(font,f,{x,y},IM_COL32(255,211,117,255),str);
+        };
+        if(hint==2){
+            text(.69f,"VOLTAR AO MENU PRINCIPAL?");
+            text(.76f,"O progresso sem salvar sera perdido.");
+            text(.83f,"A  CONFIRMAR     B  CANCELAR");
+        }else text(.90f,"Y   /   MENU PRINCIPAL");
+    }
     if(!duoskin::available()){
         if(models[0].current!=-1)for(auto &m:models)m=Mesh{};
         return;
@@ -183,19 +231,19 @@ static void render(){
         panel(l+(i?404:12),44,224,66);
         label(l+(i?516:124),56,40,gold,i?"PLAYER 2":"PLAYER 1");
 
-        int id=sel[i]<11?sel[i]:0;
+        int id=unsigned(sel[i])<12?sel[i]:0;
         auto feet=pt(x,645);
         d->AddEllipseFilled(feet,{143*z,20*z},IM_COL32(0,0,0,170));
         if(models[i].load(id))models[i].draw(d,i,feet.x,feet.y,z*(id==5?264:id==4?312:301),(i?-.34f:.34f)+.14f*sinf(float(ImGui::GetTime())*.72f));
         else label(x,245,25,pale,"Prévia indisponível");
         panel(l+42,430,556,215);
         label(l+181,448,23,gold,"PERSONAGEM");
-        label(l+450,446,27,pale,id>=8?"<   CAPANGA   >":id==7?"<   BELZE   >":id==6?"<   SHANNON   >":id==5?"<   ELVIS   >":id==4?"<   OLIVIA   >":"<   GENE   >");
+        label(l+450,446,27,pale,id==11?"<   AZEL   >":id>=8?"<   CAPANGA   >":id==7?"<   BELZE   >":id==6?"<   SHANNON   >":id==5?"<   ELVIS   >":id==4?"<   OLIVIA   >":"<   GENE   >");
         d->AddLine(pt(l+55,482),pt(l+585,482),bronze,2*z);
         label(l+139,494,23,gold,"TRAJE");
-        const char* names[]={"DEFAULT (GENE)","KARATE","CARNIVAL","DEVILHAND","DEFAULT (OLIVIA)","ELVIS (HUMANO)","SHANNON","BELZE (HUMANO)","PADRÃO","VARIAÇÃO 2","VARIAÇÃO 3"};
-        for(int k=0;k<(id>=8?3:id>=4?1:4);k++){
-            int skin=id>=8?8+k:id>=4?id:k;
+        const char* names[]={"DEFAULT (GENE)","KARATE","CARNIVAL","DEVILHAND","DEFAULT (OLIVIA)","ELVIS (HUMANO)","SHANNON","BELZE (HUMANO)","PADRÃO","VARIAÇÃO 2","VARIAÇÃO 3","DEVIL HAND"};
+        for(int k=0;k<(id==11?1:id>=8?3:id>=4?1:4);k++){
+            int skin=id==11?11:id>=8?8+k:id>=4?id:k;
             if(skin==id)panel(l+320,489+37.f*k,258,36,true);
             label(l+449,494+37.f*k,23,skin==id?gold:pale,names[skin]);
         }

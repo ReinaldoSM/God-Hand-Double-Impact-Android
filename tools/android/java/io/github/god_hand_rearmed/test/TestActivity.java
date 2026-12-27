@@ -24,7 +24,7 @@ public class TestActivity extends Activity {
     private int scale;
     private final int[] skin={0,4}; // Import Alpha 03 preferences on first run.
     private boolean skipIntro,preparing;
-    private boolean fast,gles,fxaa,depth;
+    private boolean gles,fxaa,depth;
     private int filtering;
     private boolean testing;
     private TextView testStatus;
@@ -76,10 +76,10 @@ public class TestActivity extends Activity {
         game.mkdirs();
         iso=new File(game,"God Hand.iso");
         prefs=getPreferences(MODE_PRIVATE);
-        for(int i=0;i<2;i++)skin[i]=Math.max(0,Math.min(10,prefs.getInt("skin"+i,skin[i])));
+        for(int i=0;i<2;i++)skin[i]=Math.max(0,Math.min(11,prefs.getInt("skin"+i,skin[i])));
         skipIntro=prefs.getBoolean("skipIntro",false);
         scale=Math.max(1,Math.min(3,prefs.getInt("scale",1)));
-        fast=prefs.getBoolean("fast",false);
+
         fxaa=prefs.getBoolean("fxaa",false);
         depth=prefs.getBoolean("depth",false);
         filtering=prefs.getInt("filter",1);
@@ -99,10 +99,10 @@ public class TestActivity extends Activity {
             return insets;
         });
         setContentView(scroll);
-        updates.check();
     }
     @Override protected void onResume(){
         super.onResume();
+        updates.resume();
         getSystemService(android.hardware.input.InputManager.class).registerInputDeviceListener(listener,null);
         // Each launch gets a fresh native process, even after Android's Back button.
         java.util.List<ActivityManager.RunningAppProcessInfo> processes=getSystemService(ActivityManager.class).getRunningAppProcesses();
@@ -144,7 +144,7 @@ public class TestActivity extends Activity {
     }
     void refresh(){
         main.removeAllViews();options.removeAllViews();
-        label(main,"GOD HAND    /    ANDROID   ALPHA 04",14,GOLD,true);
+        label(main,"GOD HAND    /    ANDROID   ALPHA 06",14,GOLD,true);
         TextView logo=label(main,"DOUBLE IMPACT",34,PAPER,true);
         logo.setSingleLine();logo.setAutoSizeTextTypeUniformWithConfiguration(17,38,1,android.util.TypedValue.COMPLEX_UNIT_SP);
         logo.setShadowLayer(2f,0,px(2),0xff8c2915);
@@ -161,12 +161,15 @@ public class TestActivity extends Activity {
             if(!updates.status.isEmpty())label(main,updates.status,13,GOLD,false);
             if(!updates.busy)button(main,updates.ready?"INSTALAR":"ATUALIZAR",false,updates::update);
         }
+        if(updates.version.isEmpty())label(main,updates.status,13,MUTED,false);
         if(!message.isEmpty())label(main,message,14,GOLD,false);
         if(iso.isFile())button(main,"INICIAR CO-OP",true,this::start);
         else label(main,"Selecione a ISO americana (SLUS-21503). A cópia ocupa cerca de 1,6 GB no aparelho.",14,MUTED,false);
         button(main,iso.isFile()?"Trocar ISO":"IMPORTAR ISO",!iso.isFile(),()->
             startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),42));
         label(main,"Selecione os personagens no menu do jogo com Y ou Triângulo.",14,MUTED,false);
+        if(!updates.busy && updates.version.isEmpty())
+            button(main,"Verificar atualizações",false,updates::check);
         List<String> devices=pads();
         label(main,"CONTROLES   /   BLUETOOTH + USB OTG",14,GOLD,true);
         testStatus=label(main,devices.isEmpty()?"Conecte dois controles físicos.":String.join("\n",devices),13,PAPER,false);
@@ -177,9 +180,9 @@ public class TestActivity extends Activity {
             skipIntro=!skipIntro;prefs.edit().putBoolean("skipIntro",skipIntro).apply();refresh();
         });
         label(options,"DESEMPENHO",17,GOLD,true);
-        button(options,"Perfil leve   •   1×   /   30 FPS",false,()->{scale=1;fast=false;gles=false;fxaa=false;depth=false;filtering=1;save();});
+        button(options,"Perfil leve   •   1×   /   60 FPS",false,()->{scale=1;gles=false;fxaa=false;depth=false;filtering=1;save();});
         button(options,"Resolução interna    "+scale+"×",false,()->{scale=scale%3+1;save();});
-        button(options,"Meta    "+(fast?"60":"30")+" FPS",false,()->{fast=!fast;save();});
+        label(options,"Jogo a 60 FPS",15,GOLD,true);
         button(options,"Gráficos    "+(gles?"OpenGL ES":"Vulkan • automático"),false,()->{gles=!gles;save();});
         button(options,"Suavização FXAA    "+(fxaa?"Sim":"Não"),false,()->{fxaa=!fxaa;save();});
         button(options,"Filtro anisotrópico    "+filtering+"×",false,()->{filtering=filtering>=8?1:filtering*2;save();});
@@ -187,7 +190,7 @@ public class TestActivity extends Activity {
         label(options,"As câmeras alternam a cada quadro. A 60 FPS, cada jogador recebe até 30 imagens por segundo.",13,MUTED,false);
     }
     private void save(){
-        prefs.edit().putInt("scale",scale).putBoolean("fast",fast).putBoolean("gles",gles)
+        prefs.edit().putInt("scale",scale).remove("fast").putBoolean("gles",gles)
             .putBoolean("fxaa",fxaa).putBoolean("depth",depth).putInt("filter",filtering).apply();
         refresh();
     }
@@ -219,7 +222,7 @@ public class TestActivity extends Activity {
             "KAMITE_UNLOCK_HARD=1","KAMITE_SKIP_INTRO="+(skipIntro?"1":"0"),
             "DI_P1="+skin[0],"DI_P2="+skin[1],"GHR_SPLIT=1","KAMITE_CHARACTER=gene","KAMITE_MC_DIR="+saves.getAbsolutePath(),
             "KAMITE_QUICK_STATE="+new File(saves,"quick.state").getAbsolutePath(),
-            "KAMITE_INTERNAL_RESOLUTION="+scale,"KAMITE_FPS60="+(fast?"1":"0"),
+            "KAMITE_INTERNAL_RESOLUTION="+scale,"KAMITE_FPS60=1",
             "KAMITE_GRAPHICS_API="+(gles?"gles":"vulkan"),"KAMITE_DEPTH_OF_FIELD="+(depth?"1":"0"),
             "KAMITE_ISO_PREFETCH=0","KAMITE_ANTI_ALIASING="+(fxaa?"1":"0"),
             "KAMITE_ANISOTROPY="+filtering,"KAMITE_TEXTURE_PRECACHE=0"};

@@ -9,6 +9,8 @@ namespace ghview {
         return room==0x504 && emNo==0x260;
     }
     inline thread_local uint32_t heldVictim=0;
+    struct Arrival {unsigned actor=0,tick=0;bool active=false;};
+    inline Arrival arrival{};
     // Scenario, event, subscreen, room jump, event2, door jump, movie, soft event.
     inline bool script(uint32_t flags){return (flags&0x6a08a040u)!=0;}
     struct Impact {float x,y,z;unsigned age;bool heavy;};

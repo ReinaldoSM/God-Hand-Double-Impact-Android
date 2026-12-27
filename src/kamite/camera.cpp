@@ -1138,6 +1138,38 @@ namespace kamite
                 std::memcpy(preSplit,rdram+camera+0x200,0x54);
                 if(duoCamera(rdram,camera))pendingCamera=camera;
             }
+            // The r206 staircase sequence reuses a single fixed camera for
+            // multiple entrants. Scope the look target to this matrix build.
+            struct RestoreShot {
+                uint8_t* at=nullptr;float saved[7]{};
+                ~RestoreShot(){if(at)std::memcpy(at,saved,sizeof saved);}
+            } shotScope;
+            const auto &entry=ghview::arrival;
+            if(entry.active && entry.actor>=0x100000 && entry.actor<PS2_RDRAM_SIZE-0x600 &&
+               camera>=0x100000 && camera<PS2_RDRAM_SIZE-0x254 && ghview::partner &&
+               rdHalf(rdram,0x747a50)==0x206 && rdHalf(rdram,0x747a84)==0x40 &&
+               rdHalf(rdram,0x747a86)==0x4501){
+                uint32_t pos=0,active=0;
+                std::memcpy(&pos,rdram+entry.actor+0xf0,4);
+                std::memcpy(&active,rdram+0x5caff0,4);
+                if(pos>=0x100000 && pos<PS2_RDRAM_SIZE-12 && camera==active &&
+                   (camera==0x463580 || camera==(g_playerCamera.load()&PS2_RAM_MASK))){
+                    float target[3];
+                    std::memcpy(target,rdram+pos,12);
+                    if(std::hypot(target[0]+18.f,target[2]+26.f)<15.f &&
+                       target[1]>2.f && target[1]<24.f){
+                        shotScope.at=rdram+camera+0x200;
+                        std::memcpy(shotScope.saved,shotScope.at,sizeof shotScope.saved);
+                        target[1]+=1.f;
+                        std::memcpy(shotScope.at,target,12);
+                        // Retain the shipped camera origin if the player camera takes over.
+                        if(camera!=0x463580){
+                            const float origin[]={-11.7627f,9.32f,-6.37688f};
+                            std::memcpy(shotScope.at+16,origin,12);
+                        }
+                    }
+                }
+            }
             g_cameraUpdate(rdram, ctx, runtime);
             if (still)
                 for (int i = 0; i < 2; ++i)
@@ -1512,7 +1544,7 @@ namespace kamite
         if (!s_panel)
         {
             s_panel = true;
-            ps2x::menu::setTitle("God Hand: Rearmed", "F2 closes this menu. The game keeps running behind it.");
+            ps2x::menu::setTitle("God Hand: Double Impact", "Use o atalho do painel para fechar. A partida continua.");
             ps2x::menu::addPanel("Camera", &drawCameraPanel);
             ps2x::menu::addPanel("Graphics", &drawGraphicsPanel);
         }

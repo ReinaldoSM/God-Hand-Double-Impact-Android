@@ -2,7 +2,7 @@
 
 Cooperativo local em tela dividida para dois controles. Projeto de Morebs baseado no [God Hand Rearmed](https://github.com/God-Hand-Rearmed/God-Hand-Rearmed/tree/f480edd5108c9565f48e9f0b12d43ed54e38e38e). Esta edição experimental para Android tem um canal próprio, separado do PC.
 
-**[Baixar o APK da Alpha 04](https://github.com/ReinaldoSM/God-Hand-Double-Impact-Android/releases/download/android-alpha04/Double-Impact-Android-alpha04.apk)**
+**[Baixar o APK da Alpha 06](https://github.com/ReinaldoSM/God-Hand-Double-Impact-Android/releases/download/android-alpha06/Double-Impact-Android-alpha06.apk)**
 
 ## Como jogar
 
@@ -21,12 +21,14 @@ Cooperativo local em tela dividida para dois controles. Projeto de Morebs basead
 
 ## Atualizações
 
-A partir da Alpha 04, o launcher consulta latest.json neste repositório ao abrir. Quando houver uma versão nova, confira as novidades e toque em Atualizar. O launcher verifica tamanho, SHA-256, pacote, versão e assinatura. O Android pede a confirmação da instalação. É possível jogar sem internet depois de importar a ISO.
+Nas versões 04 e 05, feche o app por completo, abra novamente e toque em **Atualizar**. Se o Android pedir permissão, volte ao launcher e toque em **Instalar**.
+
+A partir da Alpha 06, o launcher verifica este canal ao abrir e ao voltar depois de um minuto. Em redes sem limite de dados, baixa automaticamente o APK disponível. Em redes limitadas, toque em **Atualizar** para baixar. O launcher confere tamanho, SHA-256, pacote, versão e assinatura. Toque em **Instalar** e confirme no Android. Se a consulta falhar, use **Verificar atualizações**. É possível jogar offline após importar a ISO.
 
 ## Desenvolvimento
 
-A Alpha 04 ainda precisa de validação em aparelhos reais. Relate o modelo do celular, versão do Android, controles usados, renderizador e passos para reproduzir o problema. Não envie ISOs ou dados pessoais.
+A Alpha 06 ainda precisa de validação em aparelhos reais. Relate o modelo do celular, versão do Android, controles usados, renderizador e passos para reproduzir o problema. Não envie ISOs ou dados pessoais.
 
-O código desta versão está na tag android-alpha04. Consulte [a base original e os créditos](README-Rearmed.md), [a licença GPL-3.0](LICENSE), [os arquivos alterados pela equipe Double Impact](DOUBLE-IMPACT-CHANGES.txt) e [as instruções de compilação](docs/BUILDING.md). As alterações adaptam a campanha cooperativa, controles, câmeras, dificuldade, modelos, vozes, menus, empacotamento e atualizações ao Android.
+O código desta versão está na tag android-alpha06. Consulte [a base original e os créditos](README-Rearmed.md), [a licença GPL-3.0](LICENSE), [os arquivos alterados pela equipe Double Impact](DOUBLE-IMPACT-CHANGES.txt) e [as instruções de compilação](docs/BUILDING.md). As alterações adaptam a campanha cooperativa, controles, câmeras, dificuldade, modelos, vozes, menus, empacotamento e atualizações ao Android.
 
 Para compilar, gere o código, módulos e VU com sua própria cópia americana seguindo o guia da base. Com JDK, SDK Android 35, NDK, CMake, Ninja e compilador host instalados, configure ANDROID_HOME e JAVA_HOME e execute python -I tools/android/build_apk.py all. O script descreve as opções de compilação. Builds locais usam sua própria chave. O arquivo tools/android/actors.patch contém instruções de reconstrução dos personagens a partir da ISO local. O APK e o código-fonte são distribuídos separadamente.

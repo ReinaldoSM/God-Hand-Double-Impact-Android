@@ -27,7 +27,8 @@ inline std::string selectionFile(){
     auto home=std::getenv("KAMITE_HOME");
     return std::string(home?home:".")+"/coop-skins.ini";
 }
-inline std::vector<uint8_t> extra[6];
+inline std::vector<uint8_t> extra[6],azelBody,azelCoat;
+inline std::atomic<unsigned> pauseHint[2]{};
 inline std::atomic<int> roster{2};
 inline bool open=false,release=false,ready[2]{};
 inline unsigned prev[2]{};
@@ -40,7 +41,7 @@ inline void savePicks(){
 }
 inline void beginSelectionLocked(){
     open=true;
-    for(int i=0;i<2;i++){choice[i]=pick[i];street[i]=choice[i]>=8?choice[i]:8;outfit[i]=choice[i]>=4?0:choice[i];ready[i]=false;}
+    for(int i=0;i<2;i++){choice[i]=pick[i];street[i]=choice[i]>=8 && choice[i]<=10?choice[i]:8;outfit[i]=choice[i]>=4?0:choice[i];ready[i]=false;}
 }
 template<class Pad> bool poll(Pad &a,Pad &b){
     std::lock_guard guard(lock);
@@ -75,10 +76,10 @@ template<class Pad> bool poll(Pad &a,Pad &b){
     }else for(int i=0;i<2;i++){
         auto k=edge[i];
         if(k&0xca0){int count=roster.load();
-            int next=((choice[i]<4?0:choice[i]>=8?5:choice[i]-3)+((k&0x480)?count-1:1))%count;
-            choice[i]=next==5?street[i]:next?next+3:outfit[i];ready[i]=false;}
+            int next=((choice[i]<4?0:choice[i]==11?6:choice[i]>=8?5:choice[i]-3)+((k&0x480)?count-1:1))%count;
+            choice[i]=next==6?11:next==5?street[i]:next?next+3:outfit[i];ready[i]=false;}
         if((k&80)&&choice[i]<4){choice[i]=outfit[i]=(choice[i]+((k&16)?3:1))%4;ready[i]=false;}
-        if((k&80)&&choice[i]>=8){choice[i]=street[i]=8+(choice[i]-8+((k&16)?2:1))%3;ready[i]=false;}
+        if((k&80)&&choice[i]>=8&&choice[i]<=10){choice[i]=street[i]=8+(choice[i]-8+((k&16)?2:1))%3;ready[i]=false;}
         if(k&0x4000){
             pick[i]=choice[i];
             ready[i]=true;

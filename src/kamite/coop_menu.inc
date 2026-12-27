@@ -29,9 +29,17 @@ struct LinkState {
     }
 } linkState[2];
 bool active=false,inScene=false;
+void titleHint(unsigned side,unsigned state){
+    if(side<2)duoskin::pauseHint[side]=state;
+#ifdef _WIN32
+    using Hint=void(__cdecl *)(unsigned,unsigned);
+    static auto send=reinterpret_cast<Hint>(GetProcAddress(GetModuleHandleW(L"pcsx2gs.dll"),"di_pause_title"));
+    if(send)send(side,state);
+#endif
+}
 struct Page{
     uint8_t bytes[0xf20]{};
-    bool up=false,hasCamera=false;
+    bool up=false,hasCamera=false,askTitle=false;
     uint8_t cameraPose[0x54]{};
     unsigned prev=0,repeat=0,pending=0;
 } page[2];
@@ -234,7 +242,7 @@ void sync(uint8_t *r){
             for(int i=0;i<2;i++){
                 auto held=controls[i].prev&8u;
                 controls[i]={};controls[i].prev=held;
-                page[i]={};ghview::paused[i]=false;ghview::techniques[i]={};
+                titleHint(i,0);page[i]={};ghview::paused[i]=false;ghview::techniques[i]={};
             }
             duo.reelPress=duo.reelUntil=duo.previous=duo.axis=0;
             std::memset(duo.keys,0,sizeof duo.keys);
@@ -247,7 +255,7 @@ void sync(uint8_t *r){
         std::lock_guard lock(guard);
         if(!valid)for(auto &link:linkState)link={};
         active=false;owner=0;tick=0;ghview::techniques[0]=ghview::techniques[1]={};
-        for(int i=0;i<2;i++){auto held=controls[i].prev&8u;controls[i]={};controls[i].prev=held;page[i]={};ghview::paused[i]=false;}
+        for(int i=0;i<2;i++){auto held=controls[i].prev&8u;controls[i]={};controls[i].prev=held;titleHint(i,0);page[i]={};ghview::paused[i]=false;}
         if(!valid)return;
         owner=duo.two;manager=sub;active=true;
         if(!deckReady)std::memcpy(&second,r+save+0x1b0,sizeof(second));
@@ -437,6 +445,22 @@ void run(uint8_t *r,R5900Context *c,PS2Runtime *rt,int side,bool draw){
         wr32(r,0x747a80,rd32(r,0x747a80)|0x02000000);
         wr32(r,0x747a84,rd32(r,0x747a84)|0x08000000);
     }
+    // Triangle opens a confirmation in this player's pause layer. A fresh
+    // confirm requests the same title reset as the retail options screen.
+    bool toTitle=false;
+    if(!draw){
+        const bool ready=p.up && rd32(r,sub+0x48)==0 && rd16(r,sub+0x50)==5 &&
+            !r[sub+0xbb] && r[sub+0x300]==r[sub+0x301] && !input.automatic && !input.resume;
+        if(!ready)p.askTitle=false;
+        else if(p.askTitle || (input.edge&0x1000u)){
+            if(!p.askTitle)p.askTitle=true;
+            else if(input.edge&(0x1000u|8u|0x2000u))p.askTitle=false;
+            else if(input.edge&0x4000u){p.askTitle=false;toTitle=true;}
+            if(test() && input.edge)KM_INFO(Game,"Title prompt side="<<side<<" ask="<<p.askTitle<<" confirm="<<toTitle);
+            input.edge=input.held=p.pending=0;
+        }
+        titleHint(side,ready&&!toTitle?(p.askTitle?2:1):0);
+    }
     // A status leaflet is still using the previous texture until its
     // transition has finished. Defer navigation and close per player.
     if(p.up && rd32(r,sub+0x48)==0 && rd16(r,sub+0x50)==5){
@@ -604,6 +628,19 @@ void run(uint8_t *r,R5900Context *c,PS2Runtime *rt,int side,bool draw){
 
         }
         restore();
+        if(toTitle && !draw){
+            std::lock_guard lock(guard);
+            for(unsigned j=0;j<2;++j){
+                titleHint(j,0);page[j]={};ghview::paused[j]=false;ghview::techniques[j]={};
+                controls[j]={};controls[j].release=true;
+                protectedActor[j].set(r,j?duo.two:duo.one,false);
+            }
+            wr32(r,0x747a78,rd32(r,0x747a78)&~stopped);stopped=0;
+            wr32(r,0x747a24,rd32(r,0x747a24)|0x8000u);
+            KM_INFO(Game,"Coop return to title by P"<<(side+1));
+            return;
+        }
+        if(!p.up)titleHint(side,0);
         protectedActor[side].set(r,actor,p.up);
         if(test()&&!draw&&tick%60<2)KM_INFO(Game,"World side="<<side<<" t="<<tick<<" x="<<rdf(r,actor+0xb0)<<" z="<<rdf(r,actor+0xb8)<<" yaw="<<rdf(r,actor+0x104)<<" motion="<<rd32(r,actor+0x428)<<" frame="<<rdf(r,actor+0x41c)<<" guard="<<rdf(r,actor+0x54c));
     };

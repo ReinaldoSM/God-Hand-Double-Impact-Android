@@ -72,9 +72,9 @@ namespace kamite::gene_costume
                         continue;
                     if (ra == 0x100F64u && word(self + 0x20d0) != actor)
                         continue;
-                    constexpr unsigned outfit[] = {0, 4, 6, 2, 0, 0, 0, 0, 0, 0, 0};
+                    constexpr unsigned outfit[] = {0, 4, 6, 2, 0, 0, 0, 0, 0, 0, 0, 2};
                     const auto skin = duoskin::pick[i].load();
-                    if (skin >= 0 && skin < 11)
+                    if (skin >= 0 && skin < 12)
                         number = outfit[skin] | (saved & 1u);
                     if (ra != 0x1098D8u && std::getenv("GHR_DUO_TEST"))
                         KM_INFO(Game, "Outfit P" << i+1 << " pick=" << skin << " costume=" << number << " via=" << std::hex << ra);

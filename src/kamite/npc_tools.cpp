@@ -21,6 +21,13 @@
 // chooser's change stands when that check said yes during it), and it turns to face Gene: it fights from where it
 // stands. After a lunge it stays where the lunge ended.
 //
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+extern "C" __declspec(dllimport) void* __stdcall GetModuleHandleW(const wchar_t*);
+extern "C" __declspec(dllimport) void* __stdcall GetProcAddress(void*,const char*);
+#endif
 #include "kamite/npc_tools.h"
 #include "ghview.h"
 #include "kamite/xram_heap.h"
@@ -523,13 +530,15 @@ namespace kamite::npc_tools
             ok=replace(0x2c1cc8,"Coop manual eligibility",&panelEligible,panelCheck)&&ok;
             ok=replace(0x2c39b0,"Coop event start",&softEvent<true>,softBegin)&&ok;
             ok=replace(0x2c3c10,"Coop event release",&softEvent<false>,softEnd)&&ok;
+            ok=replace(0x1a4cf8,"Coop switch camera end",&switchViewEnd,endSwitchView)&&ok;
+            ok=replace(0x1a4da8,"Coop switch close owner",&switchPass,closeSwitch)&&ok;
             ok=replace(0x1a4d48,"Coop switch owner",&switchPass,openSwitch)&&ok;
             ok=replace(0x2c2138,"Native manual event",&nativeEvent<false>,nodeAction)&&ok;
             ok=replace(0x2c2078,"Native exit event",&nativeEvent<true>,doorAction)&&ok;
             ok=replace(0x2d58e8,"Coop shared reader",&rememberManual,createShared)&&ok;
             ok=replace(0x2d58b8,"Manual task registration",&rememberManual,createManual)&&ok;
             ok=replace(0x2d57c8,"Manual task resume",&resumeManual,stepManual)&&ok;
-            ok=replace(0x2c1ae0,"Coop manual scenario volumes",&panelProbe,areaProbe)&&ok;
+            ok=replace(0x2c1ae0,"Coop scenario volumes",&panelProbe,areaProbe)&&ok;
             ok=replace(0x2c2a98,"Coop street",&roomHit,areaHit)&&ok;
             ok=replace(0x1f7360,"Coop actionPass",&actionPass,actionTick)&&ok;
             ok=replace(0x1f7858,"Coop offerPass",&offerPass,offer)&&ok;

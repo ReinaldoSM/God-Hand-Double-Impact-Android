@@ -83,7 +83,7 @@
             }
             if(slot>=0 && !nativeGene){
                 int skin=pick[slot];
-                auto &data=custom[slot][coat].empty()?(skin>=5?(coat?packs[4][1]:extra[skin-5]):packs[skin][coat]):custom[slot][coat];
+                auto &data=custom[slot][coat].empty()?(skin==11?(coat?azelCoat:azelBody):skin>=5?(coat?packs[4][1]:extra[skin-5]):packs[skin][coat]):custom[slot][coat];
                 auto &dst=addr[slot][coat];
                 constexpr unsigned tag=0x534b4900;
                 unsigned id=tag+slot*2+coat;
@@ -133,11 +133,15 @@
             unsigned shopHp=0,shopOrbs=0,reelStart=0;
             float beforeEvent[3]{};
             uint32_t reelPress=0,keys[4]{},axis=0,raw=0x80808080;
+            unsigned areaTick=0,areaPlayer=0,scenePlayer=0,waveSite=0;
+            float waveX=0,waveZ=0;
             unsigned camSite=0,clip=0,clock=0,doorWait=0,guideOwner=0,guideAge=0,prompt=0,offered[19]{};
             std::map<uint32_t,bool> pickups;
-            struct ManualTask {unsigned callback,argument,actor,room;};
+            struct ManualTask {unsigned callback,argument,actor,room,readSerial;};
             std::map<unsigned,ManualTask> manual;
-            unsigned readSerial=0;
+            // Morebs: track only the native opener accepted by this pair in this room.
+            std::map<unsigned,unsigned> localSwitches;
+
             unsigned manualDepth=0,jump[2]{},stone[6]{},brazierUser[3]{};
             unsigned reelUntil=0,panel[8]{},pummel[2]{},lastB[2]{}; bool localDoor=false; 
             struct BossStart {unsigned lead=0,enemy=0;float x=0,y=0,z=0;} entry[2];
@@ -583,7 +587,7 @@
             }
             if(!campaignRoom(room)||!isGene(r,one)){duo={};return;}
             if(room!=duo.room && std::getenv("GHR_DUO_TEST"))KM_INFO(Game,"Duo room "<<std::hex<<room);
-            if(room!=duo.room||one!=duo.one){duo={};duo.one=one;duo.room=room;}
+            if(room!=duo.room||one!=duo.one){ghview::arrival={};duo={};duo.one=one;duo.room=room;}
             // The tutorial pauses both actor ticks. Feed its native confirm/cancel
             // mask from a fresh P2 press while the shared page is waiting.
             auto game=rd32(r,0x3bd6e8);

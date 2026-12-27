@@ -97,9 +97,9 @@ namespace kamite::taunt_voice
 
         // Double Impact: map only player voice calls, never enemy or impact banks.
         using Pcm=std::shared_ptr<const std::vector<int16_t>>;
-        std::map<int,Pcm> actorLines[6];
+        std::map<int,Pcm> actorLines[7];
         void loadActors(){
-            const char* banks[]={"se/em50.ses","se/em52.ses","se/em54.ses","se/em00.ses","se/em02.ses","se/em03.ses"};
+            const char* banks[]={"se/em50.ses","se/em52.ses","se/em54.ses","se/em00.ses","se/em02.ses","se/em03.ses","se/em56.ses"};
             // Gene voice only. Skip impacts, footsteps and other effects.
             constexpr int cues[][4]={
               {200,6,8,7},{201,7,7,6},{202,3,5,4},{203,5,6,5},{204,4,5,4},{205,5,6,5},
@@ -108,14 +108,30 @@ namespace kamite::taunt_voice
               {220,10,10,11},{221,11,11,14},{222,10,10,11},{223,11,11,14},
               {225,6,4,3},{226,4,5,4},{227,5,6,5},{228,7,7,7},
               {230,10,16,10},{231,10,16,14},{232,14,10,11},{238,4,5,4},{239,5,6,5},{243,10,10,11}};
-            for(int who=0;who<6;++who){
+            for(int who=0;who<7;++who){
                 std::vector<uint8_t> bank;
                 auto src=disc_files::find(banks[who]);
                 if(!src || !disc_files::read(*src,bank))continue;
                 std::map<int,Pcm> cache;
                 for(auto &cue:cues){
                         int take=who<3?cue[who+1]:cue[1];
-                        if(who>=3){
+                        if(who==6){
+                            // em56: hurt, exertion, power and taunts. Never sample the effect tail.
+                            switch(cue[0]){
+                              case 200:case 201:case 228:take=4;break;
+                              case 202:case 203:case 204:case 205:take=5;break;
+                              case 206:case 207:case 209:take=0;break;
+                              case 208:case 216:case 225:take=2;break;
+                              case 210:case 211:case 217:case 220:case 221:take=6;break;
+                              case 214:case 215:take=8;break;
+                              case 218:case 238:take=11;break;
+                              case 230:take=14;break;
+                              case 231:take=15;break;
+                              case 232:take=10;break;
+                              case 243:take=21;break;
+                              default:take=7;break;
+                            }
+                        }else if(who>=3){
                             switch(cue[0]){
                               case 200:case 201:case 228: take=6;break;
                               case 202:case 204:case 226:case 238:take=4;break;
@@ -149,7 +165,7 @@ namespace kamite::taunt_voice
             }
         }
         void duoLine(uint32_t handle,int id,int side,int skin){
-            if(!handle||skin<4||skin>10)return;
+            if(!handle||skin<4||skin>11)return;
             auto it=g_voiceBase.find(id);
             int base=it==g_voiceBase.end()?id:it->second;
             if(skin==4){
@@ -213,6 +229,47 @@ namespace kamite::taunt_voice
         }
 
         // moveMotion's entry, playing as Olivia: her line starts on a taunt's first frame (K: right after the press).
+        struct Gesture { uint32_t pack=0; bool alternate=false; int visible=-1; } gestures[2];
+        void gestureStart(uint8_t* r,R5900Context* ctx,PS2Runtime*){
+            auto actor=GPR_U32(ctx,4);
+            int side=actor==duoskin::actors[0]?0:actor==duoskin::actors[1]?1:-1;
+            if(!actor || side<0 || (duoskin::pick[side]!=6 && duoskin::pick[side]!=11) || !inRam(actor,kPack+4))return;
+            auto pack=rd32(r,actor+kPack);
+            if(!pack || pack!=duoskin::addr[side][0] || !inRam(pack,2490) || rd32(r,pack)!=621)return;
+            auto requested=GPR_U32(ctx,5);
+            if(!requested || (requested!=packEntry(r,pack,139) && requested!=packEntry(r,pack,551)))return;
+            auto& st=gestures[side];
+            if(st.pack!=pack)st={pack,false,-1};
+            unsigned i=st.alternate?619:139;
+            auto m=packEntry(r,pack,i),q=packEntry(r,pack,i+1);
+            if(!m || !q || !inRam(m,8) || !inRam(q,36))return;
+            SET_GPR_U32(ctx,5,m);
+            SET_GPR_U32(ctx,6,q);
+            st.alternate=!st.alternate;
+        }
+        void staffUpdate(uint8_t* r,R5900Context* ctx,PS2Runtime*){
+            auto actor=GPR_U32(ctx,4);
+            int side=actor==duoskin::actors[0]?0:actor==duoskin::actors[1]?1:-1;
+            if(!actor || side<0 || duoskin::pick[side]!=6 || !inRam(actor,kMotion+4))return;
+            auto pack=rd32(r,actor+kPack);
+            if(!pack || pack!=duoskin::addr[side][0] || !inRam(pack,2490) || rd32(r,pack)!=621)return;
+            auto& st=gestures[side];
+            auto mot=rd32(r,actor+kMotion);
+            unsigned slot=mot && mot==packEntry(r,pack,139)?139:mot && mot==packEntry(r,pack,619)?619:0;
+            bool show=slot!=0;
+            auto node=rd32(r,actor+0x25c);
+            for(int j=0;j<40 && inRam(node,0x418);j++,node=rd32(r,node+0x404)){
+                auto info=rd32(r,node+0x414);
+                if(!inRam(info,16) || std::memcmp(r+((info+8)&PS2_RAM_MASK),"s_wand",6))continue;
+                auto flags=rd32(r,node+0x380);
+                flags=show?(flags&~1u):(flags|1u);
+                std::memcpy(r+((node+0x380)&PS2_RAM_MASK),&flags,4);
+                if(st.visible!=int(show) && std::getenv("GHR_DUO_TEST"))
+                    KM_INFO(Game,"Shannon wand P"<<side+1<<" visible="<<show<<" slot="<<slot);
+                st.visible=int(show);
+                break;
+            }
+        }
         void herTauntStart(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
             const uint32_t obj = GPR_U32(ctx, 4);
@@ -335,6 +392,11 @@ namespace kamite::taunt_voice
         }
         if (lines > 0 && g_her.state)
             FunctionHooks::instance().observeEntry(kMoveMotion, "taunt_voice_her", &herTauntStart);
+        if(duoskin::packsReady){
+            FunctionHooks::instance().observeEntry(0x002A8578u,"duo_gesture_start",&gestureStart);
+            FunctionHooks::instance().observeEntry(kMoveMotion,"shannon_gesture",&staffUpdate);
+            FunctionHooks::instance().observeEntry(0x14B6F8u,"shannon_prop",&staffUpdate);
+        }
         olivia_voice::preload();
     }
 }

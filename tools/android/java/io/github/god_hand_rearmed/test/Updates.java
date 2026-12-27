@@ -1,13 +1,13 @@
 package io.github.morebs.doubleimpact.test;
 
-import android.app.Activity;
+import android.net.ConnectivityManager;
 import android.content.*;
 import android.content.pm.*;
 import android.net.Uri;
 import android.provider.Settings;
 import java.io.*;
 import java.net.*;
-import java.nio.charset.StandardCharsets;
+
 import java.security.MessageDigest;
 import java.util.*;
 import org.json.JSONObject;
@@ -20,71 +20,132 @@ final class Updates {
     final TestActivity app;
     String notes="",version="",status="",digest,url;
     long code,size;
-    boolean busy,ready;
+    boolean busy,ready,waiting;
+    long lastCheck=-60000;
     Updates(TestActivity app){this.app=app;}
     static File file(Context c){return new File(c.getCacheDir(),"update.apk");}
     private static InputStream read(String url)throws IOException{
         URLConnection c=new URL(url).openConnection();
         c.setConnectTimeout(10000);c.setReadTimeout(30000);c.setUseCaches(false);
         c.setRequestProperty("User-Agent","DoubleImpact-Android");
+        if(url.startsWith("https://api.github.com/"))
+            c.setRequestProperty("Accept","application/vnd.github.raw+json");
         return c.getInputStream();
     }
     private void ui(Runnable action){
         app.runOnUiThread(()->{if(!app.isDestroyed()&&!app.isFinishing()){action.run();app.refresh();}});
     }
+    void resume(){
+        if(waiting){
+            waiting=false;
+            if(ready && app.getPackageManager().canRequestPackageInstalls())install();
+            return;
+        }
+        if(!busy && android.os.SystemClock.elapsedRealtime()-lastCheck>=60000)check();
+    }
+    private JSONObject manifest(String endpoint)throws Exception{
+        try(InputStream in=read(endpoint)){
+            ByteArrayOutputStream data=new ByteArrayOutputStream();
+            byte[] buf=new byte[4096];
+            for(int n;(n=in.read(buf))!=-1;){
+                if(data.size()+n>32768)throw new IOException();
+                data.write(buf,0,n);
+            }
+            return new JSONObject(data.toString("UTF-8"));
+        }
+    }
     void check(){
+        if(busy)return;
+        lastCheck=android.os.SystemClock.elapsedRealtime();
+        busy=true;
+        ready=false;
+        version="";
+        status="Verificando atualizações…";
+        app.refresh();
         new Thread(()->{
-            try(InputStream in=read(FEED)){
-                ByteArrayOutputStream data=new ByteArrayOutputStream();
-                byte[] b=new byte[4096];
-                for(int n;(n=in.read(b))!=-1;){
-                    if(data.size()+n>32768)return;
-                    data.write(b,0,n);
+            try{
+                JSONObject j;
+                try{j=manifest(FEED+"?t="+System.currentTimeMillis()/60000);}
+                catch(Exception unavailable){
+                    j=manifest("https://api.github.com/repos/"+REPO+"/contents/latest.json?ref=main");
                 }
-                JSONObject j=new JSONObject(data.toString("UTF-8"));
                 PackageInfo self=app.getPackageManager().getPackageInfo(app.getPackageName(),0);
                 code=j.getLong("versionCode");
-                if(code<=self.getLongVersionCode())return;
+                if(code<=self.getLongVersionCode()){
+                    file(app).delete();
+                    ui(()->{busy=false;status="Jogo atualizado.";});
+                    return;
+                }
                 String tag=j.getString("tag"),asset=j.getString("apk");
                 digest=j.getString("sha256");size=j.getLong("size");
-                if(!tag.matches("[a-zA-Z0-9._-]+")||!asset.matches("Double-Impact-Android-[a-zA-Z0-9._-]+[.]apk")||
-                    !digest.matches("[0-9a-f]{64}")||size<1||size>300000000)return;
+                if(!tag.matches("[a-zA-Z0-9][a-zA-Z0-9._-]*")||!asset.matches("Double-Impact-Android-[a-zA-Z0-9._-]+[.]apk")||
+                    !digest.matches("[0-9a-f]{64}")||size<1||size>300000000)throw new IOException();
                 url=RELEASES+tag+"/"+asset;
                 String title=j.getString("version"),news=j.getString("notes");
-                ui(()->{version=title;notes=news;});
-            }catch(Exception ignored){ /* Offline play always remains available. */ }
+                ui(()->{
+                    busy=false;version=title;notes=news;
+                    boolean automatic=false;
+                    try{automatic=!app.getSystemService(ConnectivityManager.class).isActiveNetworkMetered();}
+                    catch(RuntimeException ignored){}
+                    fetch(automatic);
+                });
+            }catch(Exception offline){
+                ui(()->{busy=false;status="Não foi possível verificar atualizações. Tente novamente.";});
+            }
         },"AndroidUpdates").start();
+    }
+    private boolean matches(File f)throws Exception{
+        if(!f.isFile()||f.length()!=size)return false;
+        MessageDigest hash=MessageDigest.getInstance("SHA-256");
+        try(InputStream in=new FileInputStream(f)){
+            byte[] buf=new byte[65536];
+            for(int n;(n=in.read(buf))!=-1;)hash.update(buf,0,n);
+        }
+        StringBuilder hex=new StringBuilder();
+        for(byte v:hash.digest())hex.append(String.format(Locale.ROOT,"%02x",v&255));
+        return digest.equals(hex.toString());
     }
     void update(){
         if(busy)return;
-        if(ready){install();return;}
-        busy=true;status="Baixando atualização…";app.refresh();
+        if(ready && file(app).isFile()){install();return;}
+        ready=false;
+        fetch(true);
+    }
+    private void fetch(boolean download){
+        busy=true;
+        status="Verificando pacote…";app.refresh();
         new Thread(()->{
-            File f=file(app);
+            File f=file(app),part=null;
             try{
-                MessageDigest hash=MessageDigest.getInstance("SHA-256");
-                try(InputStream in=read(url);FileOutputStream out=new FileOutputStream(f)){
-                    byte[] buf=new byte[65536];long written=0;
-                    for(int n;(n=in.read(buf))!=-1;){
-                        if((written+=n)>size)throw new IOException();
-                        hash.update(buf,0,n);out.write(buf,0,n);
+                if(!matches(f)){
+                    if(!download){
+                        ui(()->{busy=false;status="Rede limitada. Toque para baixar ("+((size+999999)/1000000)+" MB).";});
+                        return;
                     }
-                    if(written!=size)throw new IOException();
+                    ui(()->status="Baixando atualização ("+((size+999999)/1000000)+" MB)…");
+                    part=File.createTempFile("di-update-", ".apk", app.getCacheDir());
+                    try(InputStream in=read(url);FileOutputStream out=new FileOutputStream(part)){
+                        byte[] buf=new byte[65536];long written=0;
+                        for(int n;(n=in.read(buf))!=-1;){
+                            if((written+=n)>size)throw new IOException();
+                            out.write(buf,0,n);
+                        }
+                    }
+                    if(!matches(part))throw new IOException();
                 }
-                StringBuilder hex=new StringBuilder();
-                for(byte v:hash.digest())hex.append(String.format(Locale.ROOT,"%02x",v&255));
-                if(!digest.equals(hex.toString()))throw new IOException();
                 PackageManager pm=app.getPackageManager();
                 PackageInfo here=pm.getPackageInfo(app.getPackageName(),PackageManager.GET_SIGNING_CERTIFICATES);
-                PackageInfo next=pm.getPackageArchiveInfo(f.getPath(),PackageManager.GET_SIGNING_CERTIFICATES);
+                PackageInfo next=pm.getPackageArchiveInfo((part==null?f:part).getPath(),PackageManager.GET_SIGNING_CERTIFICATES);
                 if(next==null||!here.packageName.equals(next.packageName)||next.getLongVersionCode()!=code||
                    code<=here.getLongVersionCode()||!Arrays.equals(here.signingInfo.getApkContentsSigners(),
                    next.signingInfo.getApkContentsSigners()))throw new SecurityException();
-                ui(()->{busy=false;ready=true;status="APK verificado.";if(app.hasWindowFocus())install();});
+                if(part!=null && !part.renameTo(f))throw new IOException();
+                ui(()->{busy=false;ready=true;status="Atualização verificada. Toque em Instalar.";});
             }catch(Exception e){
-                f.delete();
+
                 ui(()->{busy=false;status="Falha no download ou na verificação. Tente novamente.";});
             }
+        finally{if(part!=null)part.delete();}
         },"AndroidPackage").start();
     }
     void install(){
@@ -97,6 +158,6 @@ final class Updates {
             app.startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(
                 Uri.parse("content://"+app.getPackageName()+".update/update.apk"),UpdateProvider.MIME)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
-        }catch(Exception e){status="Não foi possível abrir o instalador do Android.";app.refresh();}
+        }catch(Exception e){waiting=false;status="Não foi possível abrir o instalador do Android.";app.refresh();}
     }
 }

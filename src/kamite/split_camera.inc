@@ -61,7 +61,11 @@
             // The demon close-up passes through the player who dealt the final blow.
             // Suppress only that shot's foreground player meshes, including the coat.
             const bool cannon=actors[1] && valid(actors[0]) && (ghview::cannonGame || ram[actors[0]+0x2f4]==6);
-            const bool scripted=rdHalf(ram,0x747a50)==0x23 || cannon || ghview::script(word(0x747a84));
+            // A native motion camera may become active before the event flags
+            // settle. Never write either player's follow pose into its clip.
+            const bool motionShot=cam==0x463580 && word(0x5caff0)==cam &&
+                word(0x464078)==4 && valid(word(0x463924));
+            const bool scripted=motionShot || rdHalf(ram,0x747a50)==0x23 || cannon || ghview::script(word(0x747a84));
             const bool closeup=actors[1] && scripted && (word(0x747a8c)&0x20000000u);
             struct Visibility {uint32_t actor=0,vt=0;};
             static Visibility held[4]{};

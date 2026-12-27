@@ -58,6 +58,30 @@
         GuestFunction getBarActor=nullptr;
         void barViewer(uint8_t *r,R5900Context *c,PS2Runtime *rt){
             const auto ra=GPR_U32(c,31);
+            // Only redirect the scenario's position query for the incoming enemies.
+            // Keep the native movie camera, input lock and release on the story actor.
+            if(c->pc==0x2db6b0 && (duo.scenePlayer || duo.waveSite==ra) &&
+               ra>=0x799080 && ra<0x7a8080 && duo.room==rd16(r,0x747a50) && pairReady(r) &&
+               ((duo.room==0x206 && ra==0x79a0fc) ||
+                (rd32(r,ra)==0x8c4500f0 && rd32(r,ra+24)==0x0c0a57e0))){
+                // Later waves reuse this site without crossing the volume again.
+                auto p=rd32(r,duo.two+0xf0),q=rd32(r,duo.one+0xf0);
+                if(!p || !q || !inRam(p,12) || !inRam(q,12) || rds16(r,duo.two+0x54a)<=0)
+                    return getBarActor(r,c,rt);
+                if(duo.scenePlayer==duo.two){
+                    duo.waveSite=ra;
+                    duo.waveX=rdf(r,p);duo.waveZ=rdf(r,p+8);
+                }else{
+                    auto range=[&](unsigned v){return std::hypot(rdf(r,v)-duo.waveX,rdf(r,v+8)-duo.waveZ);};
+                    if(duo.waveSite!=ra || range(p)>=range(q))return getBarActor(r,c,rt);
+                }
+                getBarActor(r,c,rt);
+                SET_GPR_U32(c,2,duo.two);
+                if(duo.room==0x206 && ra==0x79a0fc)
+                    ghview::arrival={0,duo.ticks,true};
+                if(std::getenv("GHR_DUO_TEST"))KM_INFO(Game,"Scene approach P2 room="<<std::hex<<duo.room<<" site="<<ra);
+                return;
+            }
             if(c->pc==0x2db6b0 && duo.room==0x607 && rd16(r,0x747a50)==0x607 &&
                pairReady(r) && (ra==0x79a3a8 || ra==0x799ecc)){
                 // 79A398 is shared by the prompt loop and the action itself.
@@ -306,7 +330,10 @@
         std::map<uint32_t,int> hellPools;
         void hellSpawn(uint8_t*r,unsigned em){
             auto kind=rd32(r,em+0x564);
-            if(std::getenv("GHR_DUO_TEST") && hellEnemy(kind)){
+            static const bool debugSpawn=std::getenv("GHR_DUO_TEST")!=nullptr;
+            static unsigned lastRoom=0,lastTick=0;
+            if(debugSpawn && hellEnemy(kind) && (duo.room!=lastRoom || duo.ticks-lastTick>=300)){
+                lastTick=duo.ticks;lastRoom=duo.room;
                 auto sv=rd32(r,0x569b70);
                 if(sv && inRam(sv,0xbbc))KM_INFO(Game,"Level spawn id="<<int(r[sv+31])<<" mark="<<(rd16(r,sv+0xbba)>>15)<<" hell="<<doubleHell(r));
             }
@@ -485,8 +512,16 @@
             auto m=GPR_U32(c,4);
             if(c->pc==0x14a3e8 && (m==duo.one||m==duo.two) && localmenu::drawPose(r,c,rt,modelTrans))return;
             if(c->pc!=0x14a3e8 || !ghview::enabled() || !inRam(m,0x568) ||
-               rd16(r,m+0x2fe)<0x200 || rd16(r,m+0x2fe)>=0x300 || !pairReady(r) ||
-               rds16(r,m+0x54a)<=0 || (rd32(r,0x747a84)&0x6a000000u))return modelTrans(r,c,rt);
+               !pairReady(r) || ((rd32(r,0x747a84)&0x6a000000u) &&
+               !(ghview::arrival.active && duo.room==0x206 && m==ghview::arrival.actor &&
+                 rd32(r,0x747a84)==0x45010040u)))return modelTrans(r,c,rt);
+            const auto actor=ghview::side?duo.two:duo.one;
+            // Reset only the distance channel for the current viewport's player.
+            // The other view retains its native culling. Leave cinematic fades intact.
+            const bool self=m && (m==actor || m==rd32(r,actor+0x68c)) &&
+                !ghview::script(rd32(r,0x747a84)) && !ghview::cannonGame && rds16(r,actor+0x54a)>0;
+            if(!self && (rd16(r,m+0x2fe)<0x200 || rd16(r,m+0x2fe)>=0x300 ||
+               rds16(r,m+0x54a)<=0))return modelTrans(r,c,rt);
             const auto distance=rd16(r,m+0x2ae);
             const auto previous=r[m+0x2b7];
             const uint16_t farLimit=0x7fff;
@@ -495,7 +530,8 @@
             auto restore=[&]{std::memcpy(r+m+0x2ae,&distance,2);};
             try{modelTrans(r,c,rt);}catch(...){restore();throw;}
             restore();
-            if(std::getenv("GHR_DUO_TEST") && (duo.ticks%120<2 || r[m+0x2b7]!=255))
+            static const bool debugModel=std::getenv("GHR_DUO_TEST")!=nullptr;
+            if(debugModel && (duo.ticks%120<2 || r[m+0x2b7]!=255))
                 KM_INFO(Game,"MODEL side="<<ghview::side<<" em="<<std::hex<<m<<std::dec<<" depth="<<rd16(r,m+0x2ac)<<" limit="<<distance<<" before="<<int(previous)<<" after="<<int(r[m+0x2b7])<<" tint="<<rdf(r,m+0x24c));
         }
         GuestFunction cameraFade=nullptr;
@@ -542,6 +578,11 @@
             } hold(r,em);
             hellSpawn(r,em);
             auto& f=targets[em];
+            auto &arrival=ghview::arrival;
+            if(arrival.active && duo.room==0x206 && !arrival.actor &&
+               duo.ticks-arrival.tick<90 && (!f.seen || duo.ticks-f.seen>4) &&
+               rds16(r,em+0x54a)>0 && std::hypot(rdf(r,ep)+18.f,rdf(r,ep+8)+26.f)<12.f)
+                arrival.actor=em;
             struct Seen { Focus& f; ~Seen(){f.seen=duo.ticks;} } seen{f};
             bool a=rds16(r,one+0x54a)>0,b=rds16(r,two+0x54a)>0;
             // +640 is camera aim and can switch mid-throw. +694 is the

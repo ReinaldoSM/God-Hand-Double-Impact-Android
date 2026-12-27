@@ -824,7 +824,14 @@ namespace kamite::olivia_player
                 limit++;
             }
             if(limit<11 && limit>8)limit=8;
-            roster=limit==11?6:limit-3;
+            auto localPart=[&](int id,size_t size,std::vector<uint8_t>& data){
+                std::ifstream file(std::string(home)+"/actor"+std::to_string(id)+".dat",std::ios::binary|std::ios::ate);
+                if(!file || file.tellg()!=std::streamoff(size))return false;
+                data.resize(size);file.seekg(0);
+                return bool(file.read((char*)data.data(),size));
+            };
+            if(limit==11 && localPart(11,2113824,azelBody) && localPart(12,162816,azelCoat))limit=12;
+            roster=limit==12?7:limit==11?6:limit-3;
             int a=0,b=4;
             if(!(std::ifstream(selectionFile())>>a>>b)){
                 a=std::getenv("DI_P1")?std::atoi(std::getenv("DI_P1")):0;

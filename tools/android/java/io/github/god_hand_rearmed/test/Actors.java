@@ -15,8 +15,8 @@ final class Actors {
         try(DataInputStream in=new DataInputStream(new BufferedInputStream(new GZIPInputStream(recipe)));
             RandomAccessFile disc=new RandomAccessFile(iso,"r")){
             int count=number(in);
-            if(count!=8)throw new IOException("Invalid actor recipe");
-            byte[] base=new byte[32000000],expected=new byte[32];
+            if(count!=12)throw new IOException("Invalid actor recipe");
+            byte[] base=new byte[21117184],expected=new byte[32];
             int length=0;
             for(int i=0;i<count;i++){
                 long pos=Long.reverseBytes(in.readLong());
@@ -28,9 +28,9 @@ final class Actors {
                 if(!MessageDigest.isEqual(expected,hash.digest()))throw new IOException("ISO mismatch "+i);
                 length+=size;
             }
-            for(int id=5;id<=10;id++){
+            for(int id=5;id<=13;id++){
                 int size=number(in);
-                if(size<1500000||size>3000000)throw new IOException("Model size");
+                if(id==12?size!=162816:size<1500000||size>3000000)throw new IOException("Model size");
                 in.readFully(expected);
                 byte[] model=new byte[size];
                 for(int at=0;at<size;){
@@ -45,7 +45,8 @@ final class Actors {
                 }
                 if(!MessageDigest.isEqual(expected,hash.digest(model)))throw new IOException("Invalid model "+id);
 
-                File target=new File(home,"actor"+id+".dat");
+                if(id==6)continue; // The final entry supplies Shannon with the new gestures.
+                File target=new File(home,"actor"+(id==13?6:id)+".dat");
                 if(target.length()==size && MessageDigest.isEqual(expected,hash.digest(Files.readAllBytes(target.toPath()))))continue;
                 Path temp=new File(home,"actor.tmp").toPath();
                 Files.write(temp,model);
