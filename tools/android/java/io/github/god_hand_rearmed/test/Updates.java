@@ -33,7 +33,7 @@ final class Updates {
         return c.getInputStream();
     }
     private void ui(Runnable action){
-        app.runOnUiThread(()->{if(!app.isDestroyed()&&!app.isFinishing()){action.run();app.refresh();}});
+        app.runOnUiThread(()->{if(!app.isDestroyed()&&!app.isFinishing()){action.run();app.refreshUpdates();}});
     }
     void resume(){
         if(waiting){
@@ -41,7 +41,7 @@ final class Updates {
             if(ready && app.getPackageManager().canRequestPackageInstalls())install();
             return;
         }
-        if(!busy && android.os.SystemClock.elapsedRealtime()-lastCheck>=60000)check();
+        if(!busy && android.os.SystemClock.elapsedRealtime()-lastCheck>=60000)check(false);
     }
     private JSONObject manifest(String endpoint)throws Exception{
         try(InputStream in=read(endpoint)){
@@ -54,29 +54,40 @@ final class Updates {
             return new JSONObject(data.toString("UTF-8"));
         }
     }
-    void check(){
+    void check(){check(true);}
+    private JSONObject latest(long installed,boolean manual)throws Exception{
+        String nonce=UUID.randomUUID().toString();
+        JSONObject primary=null;
+        try{
+            primary=manifest(FEED+"?check="+nonce);
+            long found=primary.getLong("versionCode");
+            if(found>installed || (!manual && found==installed))return primary;
+        }catch(Exception unavailable){primary=null;}
+        JSONObject second=manifest("https://api.github.com/repos/"+REPO+
+                "/contents/latest-v2.json?ref=main&check="+nonce);
+        if(primary!=null && primary.getLong("versionCode")>second.getLong("versionCode"))return primary;
+        return second;
+    }
+    private void check(boolean manual){
         if(busy)return;
         lastCheck=android.os.SystemClock.elapsedRealtime();
         busy=true;
         ready=false;
         version="";
         status="Verificando atualizações…";
-        app.refresh();
+        app.refreshUpdates();
         new Thread(()->{
             try{
-                JSONObject j;
-                try{j=manifest(FEED+"?t="+System.currentTimeMillis()/60000);}
-                catch(Exception unavailable){
-                    try{j=manifest("https://api.github.com/repos/"+REPO+"/contents/latest-v2.json?ref=main");}
-                    catch(FileNotFoundException pending){
-                        j=manifest("https://raw.githubusercontent.com/"+REPO+"/main/latest.json");
-                    }
-                }
                 PackageInfo self=app.getPackageManager().getPackageInfo(app.getPackageName(),0);
+                long installed=self.getLongVersionCode();
+                JSONObject j=latest(installed,manual);
                 code=j.getLong("versionCode");
-                if(code<=self.getLongVersionCode()){
-                    file(app).delete();
-                    ui(()->{busy=false;status="Jogo atualizado.";});
+                if(code<=installed){
+                    String remote=j.getString("version");
+                    String result=code==installed ? remote+" em dia." :
+                        "Canal em "+remote+". Sua versão é mais recente.";
+                    if(code==installed)file(app).delete();
+                    ui(()->{busy=false;status=result;});
                     return;
                 }
                 String tag=j.getString("tag"),asset=j.getString("apk");
@@ -116,7 +127,7 @@ final class Updates {
     }
     private void fetch(boolean download){
         busy=true;
-        status="Verificando pacote…";app.refresh();
+        status="Verificando pacote…";app.refreshUpdates();
         new Thread(()->{
             File f=file(app),part=null;
             try{
@@ -171,13 +182,13 @@ final class Updates {
     void install(){
         try{
             if(!app.getPackageManager().canRequestPackageInstalls()){
-                status="Após autorizar a instalação, volte e toque em Instalar.";app.refresh();
+                status="Após autorizar a instalação, volte e toque em Instalar.";app.refreshUpdates();
                 app.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+app.getPackageName())));
                 return;
             }
             app.startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(
                 Uri.parse("content://"+app.getPackageName()+".update/update.apk"),UpdateProvider.MIME)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
-        }catch(Exception e){waiting=false;status="Não foi possível abrir o instalador do Android.";app.refresh();}
+        }catch(Exception e){waiting=false;status="Não foi possível abrir o instalador do Android.";app.refreshUpdates();}
     }
 }

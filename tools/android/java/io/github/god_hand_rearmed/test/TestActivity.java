@@ -19,7 +19,7 @@ public class TestActivity extends Activity {
     static final AtomicBoolean copying=new AtomicBoolean();
     private SharedPreferences prefs;
     private File game,iso;
-    private LinearLayout main,options;
+    private LinearLayout main,options,updatePanel;
     private final Updates updates=new Updates(this);
     private int scale;
     private final int[] skin={0,4}; // Import Alpha 03 preferences on first run.
@@ -142,6 +142,19 @@ public class TestActivity extends Activity {
         }
         return super.dispatchKeyEvent(e);
     }
+    void refreshUpdates(){
+        if(updatePanel==null)return;
+        updatePanel.removeAllViews();
+        if(!updates.version.isEmpty()){
+            label(updatePanel,"NOVIDADES   /   "+updates.version,16,GOLD,true);
+            label(updatePanel,updates.notes,14,PAPER,false);
+            if(!updates.status.isEmpty())label(updatePanel,updates.status,13,GOLD,false);
+            if(!updates.busy)button(updatePanel,updates.ready?"INSTALAR":"ATUALIZAR",false,updates::update);
+        }
+        if(updates.version.isEmpty())label(updatePanel,updates.status,13,MUTED,false);
+        if(!updates.busy && updates.version.isEmpty())
+            button(updatePanel,"Verificar atualizações",false,updates::check);
+    }
     void refresh(){
         main.removeAllViews();options.removeAllViews();
         label(main,"GOD HAND    /    ANDROID   ALPHA "+BuildVersion.ALPHA,14,GOLD,true);
@@ -155,21 +168,17 @@ public class TestActivity extends Activity {
             label(options,"Importando e verificando a ISO…",18,GOLD,true);
             options.addView(new ProgressBar(this));return;
         }
-        if(!updates.version.isEmpty()){
-            label(main,"NOVIDADES   /   "+updates.version,16,GOLD,true);
-            label(main,updates.notes,14,PAPER,false);
-            if(!updates.status.isEmpty())label(main,updates.status,13,GOLD,false);
-            if(!updates.busy)button(main,updates.ready?"INSTALAR":"ATUALIZAR",false,updates::update);
-        }
-        if(updates.version.isEmpty())label(main,updates.status,13,MUTED,false);
+        updatePanel=new LinearLayout(this);
+        updatePanel.setOrientation(LinearLayout.VERTICAL);
+        main.addView(updatePanel,new LinearLayout.LayoutParams(-1,-2));
+        refreshUpdates();
         if(!message.isEmpty())label(main,message,14,GOLD,false);
         if(iso.isFile())button(main,"INICIAR CO-OP",true,this::start);
         else label(main,"Selecione a ISO americana (SLUS-21503). A cópia ocupa cerca de 1,6 GB no aparelho.",14,MUTED,false);
         button(main,iso.isFile()?"Trocar ISO":"IMPORTAR ISO",!iso.isFile(),()->
             startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),42));
         label(main,"Selecione os personagens no menu do jogo com Y ou Triângulo.",14,MUTED,false);
-        if(!updates.busy && updates.version.isEmpty())
-            button(main,"Verificar atualizações",false,updates::check);
+
         List<String> devices=pads();
         label(main,"CONTROLES   /   BLUETOOTH + USB OTG",14,GOLD,true);
         testStatus=label(main,devices.isEmpty()?"Conecte dois controles físicos.":String.join("\n",devices),13,PAPER,false);
