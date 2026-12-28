@@ -1,9 +1,9 @@
 {
-  "versionCode": 9,
-  "version": "Alpha 08",
-  "tag": "android-alpha08",
-  "apk": "Double-Impact-Android-alpha08.apk",
-  "size": 82973795,
-  "sha256": "4a91904d0264b200a46665303c239c5c215b93e7213d3d968e647666fda24c63",
-  "notes": "Nova assinatura Double Impact no Android 13 ou superior e melhorias na verificação de atualizações. Instale por cima e reabra o app."
+  "versionCode": 11,
+  "version": "Alpha 10",
+  "tag": "android-alpha10",
+  "apk": "Double-Impact-Android-alpha10.apk",
+  "size": 82977891,
+  "sha256": "0e69b17c7bf1ef84f1b4be31c16d407e3d8e1b86adc95f350b7913a9cb945cb3",
+  "notes": "Otimizações para celulares com 6 GB de RAM, divisão vertical ou horizontal, resoluções 0,5× e 0,75× e controles na tela opcionais para P1 ou P2. Instale por cima para manter seus dados."
 }
