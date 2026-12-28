@@ -126,6 +126,10 @@ namespace ps2x::gs::frame
     // renderer beside the GS (src/kamite/render/gpu). Called with the builder's lock held: copy and return.
     using Tap = void (*)(const uint8_t *bytes, size_t size);
     void setTap(Tap tap);
+    // In live play, hand the vector itself to the Android renderer and reuse its spare.
+    using BlockTap = void (*)(std::vector<uint8_t>&);
+    void setBlockTap(BlockTap tap);
+    bool handOff(bool whole);
     // ... and the GS's settings as the port gives them (the open's options, scale, SetOption): key, value
     using OptionTap = void (*)(const char *key, const char *value);
     void setOptionTap(OptionTap tap);

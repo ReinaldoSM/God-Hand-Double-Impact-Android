@@ -1,5 +1,9 @@
 #ifdef __ANDROID__
 #include "ghcoop_input.h"
+#include "di_touch.h"
+#include <jni.h>
+static di_touch::Controller mobilePad;
+extern "C" JNIEXPORT void JNICALL Java_io_github_morebs_doubleimpact_test_TouchPad_send(JNIEnv*, jclass, jlong state){mobilePad.update(static_cast<uint64_t>(state));}
 #ifdef __ANDROID__
 #include "../../../../src/kamite/skins.h"
 #endif
@@ -2788,9 +2792,25 @@ namespace ps2_host_input
             if (ps2x::host::IsKeyPressed(KEY_DELETE))
                 g_menuDelete.store(true, std::memory_order_relaxed);
         }
+#ifdef __ANDROID__
+        static const int touch = []{
+            const char* value=std::getenv("DI_TOUCH");
+            return value ? std::atoi(value) : 0;
+        }();
+        const bool touchOne=touch==1, touchTwo=touch==2;
+#endif
         for (uint32_t player = 0; player < players; ++player)
         {
+#ifdef __ANDROID__
+            if ((player==0 && touchOne)||(player==1 && touchTwo)){
+                state[player]=PadInputState{};
+                state[player].connected=true;
+                mobilePad.merge(state[player],blocked);
+            }else
+                state[player]=readPort(player==1 && touchOne ? 0 : player);
+#else
             state[player] = readPort(player);
+#endif
             if (blocked)
             {
                 PadInputState idle;
@@ -2804,7 +2824,7 @@ namespace ps2_host_input
         if (ghcoop::enabled() && !blocked) duoskin::poll(state[0],state[1]);
         if (ghcoop::enabled())
             ghcoop::sampleAndroid(state[0], state[1], blocked,
-                ps2_host_gamepads::connected(0), ps2_host_gamepads::connected(1));
+                touchOne || ps2_host_gamepads::connected(0), touchTwo || ps2_host_gamepads::connected(touchOne ? 0 : 1));
 #endif
         updatePointerShown();
         controls::applyRequests();

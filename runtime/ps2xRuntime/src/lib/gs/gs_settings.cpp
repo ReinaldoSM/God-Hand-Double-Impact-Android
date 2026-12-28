@@ -75,13 +75,15 @@ bool ps2x::gs::setOption(const char *key, const char *value)
 
 void ps2x::gs::setScale(float scale)
 {
-    if (scale >= 1.0f)
+    if (scale >= 0.5f)
         setOption("scale", std::to_string(scale).c_str());
 }
 
 void ps2x::gs::settleRenderer()
 {
-    const int scale = std::clamp(envInt("KAMITE_INTERNAL_RESOLUTION", 1), 1, 8);
+    const char *requested = std::getenv("KAMITE_INTERNAL_RESOLUTION");
+    const float value = requested ? std::strtof(requested,nullptr) : 1.0f;
+    const float scale = value >= 0.5f && value <= 8.f ? value : 1.f;
     frame::option("scale", std::to_string(static_cast<float>(scale)).c_str());
     static constexpr struct
     {
@@ -109,7 +111,7 @@ void ps2x::gs::settleRenderer()
     }
     giveTextureFolders();
     frame::option("settled", "1"); // the renderer draws the records that waited for the settings
-    std::fprintf(stderr, "[gs] the renderer's settings given (scale %d)\n", scale);
+    std::fprintf(stderr, "[gs] the renderer's settings given (scale %.2f)\n", scale);
 }
 
 void ps2x::gs::setAspect(Aspect aspect)

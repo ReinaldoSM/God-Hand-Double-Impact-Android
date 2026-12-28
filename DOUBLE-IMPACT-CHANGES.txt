@@ -1,5 +1,9 @@
+runtime/ps2xRuntime/include/runtime/gs/gs_frame_list.h
+runtime/ps2xRuntime/src/lib/di_touch.h
 runtime/ps2xRuntime/src/lib/ghcoop_input.h
 runtime/ps2xRuntime/src/lib/gs/gs_frame_list.cpp
+runtime/ps2xRuntime/src/lib/gs/gs_frontend.cpp
+runtime/ps2xRuntime/src/lib/gs/gs_settings.cpp
 runtime/ps2xRuntime/src/lib/ps2_host_input.cpp
 src/kamite/android_wardrobe.inc
 src/kamite/camera.cpp
@@ -8,6 +12,7 @@ src/kamite/coop_preview.h
 src/kamite/difficulty.inc
 src/kamite/duo_actions.inc
 src/kamite/duo_runtime.inc
+src/kamite/function_hooks.cpp
 src/kamite/game/enemies/cEm00_update.cpp
 src/kamite/game/gene/states_a.cpp
 src/kamite/gene_costume.cpp
@@ -26,6 +31,7 @@ src/kamite/render/ui/host_ui.cpp
 src/kamite/skins.h
 src/kamite/split_camera.inc
 src/kamite/taunt_voice.cpp
+src/kamite/widescreen.cpp
 tests/di_android_input.cpp
 tools/android/DoubleImpact.ico
 tools/android/actors.patch
@@ -34,5 +40,6 @@ tools/android/java/io/github/god_hand_rearmed/test/Actors.java
 tools/android/java/io/github/god_hand_rearmed/test/Disc.java
 tools/android/java/io/github/god_hand_rearmed/test/GHRActivity.java
 tools/android/java/io/github/god_hand_rearmed/test/TestActivity.java
+tools/android/java/io/github/god_hand_rearmed/test/TouchPad.java
 tools/android/java/io/github/god_hand_rearmed/test/UpdateProvider.java
 tools/android/java/io/github/god_hand_rearmed/test/Updates.java

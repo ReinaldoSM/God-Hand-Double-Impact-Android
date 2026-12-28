@@ -1,3 +1,8 @@
+        // Android sets launch arguments before starting the game process.
+        static bool duoDiagnostics(){
+            static const bool enabled=std::getenv("GHR_DUO_TEST")!=nullptr;
+            return enabled;
+        }
 // Morebs | 26/12/2026 | Double Hell | GPL-3.0
 // Morebs 2026-12-25 | Double Impact co-op maintenance | GPL-3.0
 // God Hand: Double Impact | Morebs | 2026-12-20 | Added in this modified distribution | GPL-3.0
@@ -33,7 +38,7 @@
                 bool event=vt==0x44b528;
                 if((event || vt==0x41d220) && event!=sceneCoat.movie){
                     sceneCoat.exchange(r);
-                    if(std::getenv("GHR_DUO_TEST"))KM_INFO(Game,"Scene jacket event="<<event<<" parent="<<std::hex<<parent<<" pack="<<rd32(r,a+0x304)<<" via="<<GPR_U32(c,31));
+                    if(duoDiagnostics())KM_INFO(Game,"Scene jacket event="<<event<<" parent="<<std::hex<<parent<<" pack="<<rd32(r,a+0x304)<<" via="<<GPR_U32(c,31));
                 }
             }
             attachCoat(r,c,rt);
@@ -57,7 +62,7 @@
                 inRam(storySave,0xb0) && (r[storySave+0xae]&1);
             const bool nativeGene=slot>=0 && dualArms && r[storySave+0xae]==1 &&
                 pick[slot]==0 && custom[slot][0].empty() && custom[slot][1].empty();
-            if(slot>=0 && dualArms && std::getenv("GHR_DUO_TEST"))KM_INFO(Game,"Story arms P"<<slot+1<<" coat="<<coat<<" skin="<<pick[slot]<<" native="<<nativeGene);
+            if(slot>=0 && dualArms && duoDiagnostics())KM_INFO(Game,"Story arms P"<<slot+1<<" coat="<<coat<<" skin="<<pick[slot]<<" native="<<nativeGene);
             if constexpr(coat){
                 if(slot==0){
                     sceneCoat={};
@@ -76,7 +81,7 @@
                             sceneCoat.owner=p;
                             std::memcpy(sceneCoat.other,r+p,sizeof initial);
                         }
-                        if(std::getenv("GHR_DUO_TEST"))KM_INFO(Game,"Scene jacket prepared="<<std::hex<<sceneCoat.owner<<" dat="<<rd32(r,p+0x304)<<" mesh="<<rd32(r,p+0x25c));
+                        if(duoDiagnostics())KM_INFO(Game,"Scene jacket prepared="<<std::hex<<sceneCoat.owner<<" dat="<<rd32(r,p+0x304)<<" mesh="<<rd32(r,p+0x25c));
                         std::memcpy(r+p,initial,sizeof initial);
                     }
                 }
@@ -104,7 +109,7 @@
                             if(mot && seq && mot<0x400000 && seq<0x400000 && inRam(original+mot,16) && inRam(original+seq,16)){
                                 wr32(r,dst+0x10,original+mot-dst);
                                 wr32(r,dst+0x14,original+seq-dst);
-                                if(std::getenv("GHR_DUO_TEST"))KM_INFO(Game,"Dual activation P"<<slot+1<<" motion="<<original+mot<<" seq="<<original+seq<<" dat="<<original);
+                                if(duoDiagnostics())KM_INFO(Game,"Dual activation P"<<slot+1<<" motion="<<original+mot<<" seq="<<original+seq<<" dat="<<original);
                             }
                         }
                         wr32(r,p+0x304,dst);
@@ -248,7 +253,7 @@
             if((room<0x40 || (room>0x42 && room!=0x4e && room!=0x4f)) || !inRam(battle,0xbb0))return;
             if(!ringRoom && passage.pending && passage.from<=8)beforeRing=passage;
             ringRoom=room;ringPending=true;
-            if(std::getenv("GHR_DUO_TEST"))KM_INFO(Game,"Ring rules "<<rd16(r,battle+0xb60)<<" map="<<std::hex<<room);
+            if(duoDiagnostics())KM_INFO(Game,"Ring rules "<<rd16(r,battle+0xb60)<<" map="<<std::hex<<room);
         }
         // r000 saves P1 before the dummy session. Keep a value-only copy of
         // P2 across the native warm-up, even if the training room reloads.
@@ -303,7 +308,7 @@
             bool p2pilot=pilot.update(room,cannon,lost);
             if(ghcoop::secondPilot.exchange(p2pilot)!=p2pilot){
                 ghcoop::inputs.consume();
-                if(std::getenv("GHR_DUO_TEST"))KM_INFO(Game,"Pilot P2="<<p2pilot<<" room="<<std::hex<<room);
+                if(duoDiagnostics())KM_INFO(Game,"Pilot P2="<<p2pilot<<" room="<<std::hex<<room);
             }
             if(cannon!=ghview::cannonGame){
                 targets.clear();hellPools.clear();hellGrabs[0]=hellGrabs[1]={};
@@ -313,12 +318,12 @@
                     duo.previous=duo.reelPress=duo.axis=0;
                     duo.raw=0x80808080;
                     std::memset(duo.keys,0,sizeof duo.keys);
-                    if(std::getenv("GHR_DUO_TEST"))KM_INFO(Game,"Cannon active="<<cannon<<" phase="<<phase301);
+                    if(duoDiagnostics())KM_INFO(Game,"Cannon active="<<cannon<<" phase="<<phase301);
                 }
             }
             ghview::cannonGame=cannon;
-            static const bool dualHeat=std::getenv("GHR_TEST_DUAL_HEAT") && std::getenv("KAMITE_HEADLESS") && std::getenv("GHR_DUO_TEST");
-            static const bool dualReel=std::getenv("GHR_TEST_DUAL_REEL") && std::getenv("KAMITE_HEADLESS") && std::getenv("GHR_DUO_TEST");
+            static const bool dualHeat=std::getenv("GHR_TEST_DUAL_HEAT") && std::getenv("KAMITE_HEADLESS") && duoDiagnostics();
+            static const bool dualReel=std::getenv("GHR_TEST_DUAL_REEL") && std::getenv("KAMITE_HEADLESS") && duoDiagnostics();
             static const bool combatTest=std::getenv("GHR_TEST_COMBAT_REELS") && dualReel;
             if(dualHeat||(dualReel&&!combatTest)){
                 auto t=duo.ticks;
@@ -338,7 +343,7 @@
                 }
             }
             // Test inputs only. No writes to guest memory or campaign state.
-            static const bool natural=std::getenv("GHR_DUO_TEST") && std::getenv("GHR_NATURAL_TEST") && std::getenv("KAMITE_HEADLESS");
+            static const bool natural=duoDiagnostics() && std::getenv("GHR_NATURAL_TEST") && std::getenv("KAMITE_HEADLESS");
             if(natural){
                 static unsigned frame=0;
                 ++frame;
@@ -382,7 +387,7 @@
                 }
             }
             constexpr uint32_t status=0x747a24, gameOver=8;
-            const bool trace=std::getenv("GHR_DUO_TEST") && std::getenv("GHR_TEST_DEFEAT");
+            const bool trace=duoDiagnostics() && std::getenv("GHR_TEST_DEFEAT");
             static unsigned testRound=0;
             // A scripted teardown can remove Gene before the normal door flag.
             // Retain only the last live values, never a pointer into the outgoing room.
@@ -436,7 +441,7 @@
                         wr16(r,duo.two+0x54a,rd16(r,one+0x54a));
                         companion.pool.read(r,save);
                         ringPending=false;
-                        if(std::getenv("GHR_DUO_TEST"))KM_INFO(Game,"Ring ready hp="<<rd16(r,duo.two+0x54a));
+                        if(duoDiagnostics())KM_INFO(Game,"Ring ready hp="<<rd16(r,duo.two+0x54a));
                     }
                 }
                 if(trace && duo.ticks==100 && testRound<2){
@@ -524,7 +529,7 @@
                         // moving P1. A trailing partner can keep running into that wall.
                         const bool outsideAmbush=room==0x301 && duo.beforeEvent[2]>=108.f &&
                             duo.beforeEvent[2]<=112.f && rdf(r,a+8)<115.f && rdf(r,b+8)>=115.f;
-                        if(outsideAmbush && std::getenv("GHR_DUO_TEST"))
+                        if(outsideAmbush && duoDiagnostics())
                             KM_INFO(Game,"Ambush regroup 301 z="<<rdf(r,a+8)<<","<<rdf(r,b+8));
                         if((outsideAmbush || (shift>16.f && separation>16.f)) && rds16(r,duo.two+0x54a)>0)
                             duo.localDoor=true;
@@ -574,7 +579,7 @@
             if((flags&0x02000000) && duo.room==room && pairReady(r) && companion.ready && !passage.pending){
                 passage={true,room,rd16(r,duo.two+0x54a),companion.pool};
             }
-            if(std::getenv("GHR_DUO_TEST") && std::getenv("GHR_TEST_ROOMS") && (flags&0x02000000)){
+            if(duoDiagnostics() && std::getenv("GHR_TEST_ROOMS") && (flags&0x02000000)){
                 // Select Continue on the shared route map in the isolated room test.
                 auto sub=rd32(r,0x3bd930);
                 if(inRam(sub,0xf20)&&rd32(r,sub+0x48)==3&&rd16(r,sub+0x50)==5)
@@ -586,7 +591,7 @@
                 duo={};
             }
             if(!campaignRoom(room)||!isGene(r,one)){duo={};return;}
-            if(room!=duo.room && std::getenv("GHR_DUO_TEST"))KM_INFO(Game,"Duo room "<<std::hex<<room);
+            if(room!=duo.room && duoDiagnostics())KM_INFO(Game,"Duo room "<<std::hex<<room);
             if(room!=duo.room||one!=duo.one){ghview::arrival={};duo={};duo.one=one;duo.room=room;}
             // The tutorial pauses both actor ticks. Feed its native confirm/cancel
             // mask from a fresh P2 press while the shared page is waiting.
@@ -595,13 +600,13 @@
                 auto pad=ghcoop::inputs.consume();
                 auto pressed=pad.pressed[1]&0x6000;
                 ++duo.guideAge;
-                if(std::getenv("GHR_DUO_TEST") && std::getenv("GHR_TEST_GUIDE") && duo.guideAge==95)pressed=0x4000;
+                if(duoDiagnostics() && std::getenv("GHR_TEST_GUIDE") && duo.guideAge==95)pressed=0x4000;
                 if(pressed && r[game+0x1ad8]==3){
                     wr32(r,padBase+0x1a0,rd32(r,padBase+0x1a0)|0x10000000u);
-                    if(std::getenv("GHR_DUO_TEST"))KM_INFO(Game,"GUIDE close P2");
+                    if(duoDiagnostics())KM_INFO(Game,"GUIDE close P2");
                 }
             }else duo.guideAge=0;
-            if(room==0 && duo.two && std::getenv("GHR_DUO_TEST") && std::getenv("KAMITE_HEADLESS") && std::getenv("GHR_TEST_SHOP_PAIR")){
+            if(room==0 && duo.two && duoDiagnostics() && std::getenv("KAMITE_HEADLESS") && std::getenv("GHR_TEST_SHOP_PAIR")){
                 static unsigned attempt=0;
                 auto sub=rd32(r,0x3bd930);
                 if(inRam(sub,0xf20)){
@@ -617,7 +622,7 @@
                 const unsigned delay=duo.spawnRetries>=4?120u:30u;
                 if(++duo.age<delay)return;
                 if(duo.spawnRetries<4 && std::getenv("KAMITE_HEADLESS") &&
-                   std::getenv("GHR_DUO_TEST") && std::getenv("GHR_TEST_BUSY_POOL")){
+                   duoDiagnostics() && std::getenv("GHR_TEST_BUSY_POOL")){
                     duo.poolBusy();
                     KM_INFO(Game,"Pool busy test "<<duo.spawnRetries);
                     return;
@@ -689,13 +694,13 @@
                             std::memcpy(m.rank,passage.meters.rank,sizeof m.rank);
                             m.heat[16]=0;
 
-                            if(std::getenv("GHR_DUO_TEST"))KM_INFO(Game,"Carry to "<<std::hex<<duo.room<<std::dec<<" hp="<<hp);
+                            if(duoDiagnostics())KM_INFO(Game,"Carry to "<<std::hex<<duo.room<<std::dec<<" hp="<<hp);
                         }
                         passage={};
                         wr16(r,two+0x54a,hp);
                         duo.two=two;
                         wheel.init(r);legend[0]=legend[1]={};promptBank={};
-                        if(std::getenv("GHR_DUO_TEST"))KM_INFO(Game,"Wheel banks "<<std::hex<<wheel.hud);
+                        if(duoDiagnostics())KM_INFO(Game,"Wheel banks "<<std::hex<<wheel.hud);
 
                         KM_INFO(Game,"DUO shapes "<<std::hex<<rd32(r,one+0x5b0)<<" "<<rd32(r,two+0x5b0)<<" hurt "<<rd32(r,one+0x678)<<" "<<rd32(r,two+0x678));
                     });
@@ -704,7 +709,7 @@
             }
             const auto two=duo.two;
             if(!two||!isGene(r,two))return;
-            if(std::getenv("GHR_DUO_TEST") && std::getenv("GHR_TEST_LOCAL_DOOR") && duo.ticks==90){
+            if(duoDiagnostics() && std::getenv("GHR_TEST_LOCAL_DOOR") && duo.ticks==90){
                 const auto door=0x583ec0u;
                 wr16(r,door+0x14,0xffff);
                 wrf(r,door+4,-13.1f);wrf(r,door+8,0.72f);wrf(r,door+12,-34.45f);wrf(r,door+16,3.14159f);
@@ -712,7 +717,7 @@
                 queueCall(cpu,0x1fff80,{door});
             }
             // In isolated probes let the real room scripts process victory and return.
-            if(std::getenv("GHR_DUO_TEST") && std::getenv("KAMITE_HEADLESS") &&
+            if(duoDiagnostics() && std::getenv("KAMITE_HEADLESS") &&
                std::getenv("GHR_TEST_ARENA_RETURN") && std::getenv("GHR_TEST_ROOMS")){
                 auto core=rd32(r,0x569b70);
                 if(inRam(core,0x24)){
@@ -764,7 +769,7 @@
                     }
                 }
             }
-            if(std::getenv("KAMITE_HEADLESS") && std::getenv("GHR_DUO_TEST") &&
+            if(std::getenv("KAMITE_HEADLESS") && duoDiagnostics() &&
                std::getenv("GHR_TEST_CIRCUS_RESCUE")){
                 if(room==0x100 && duo.ticks==65)ghcoop::rescuePartner.store(true);
                 if(room==0x301 && duo.ticks==45){
@@ -787,7 +792,7 @@
                     });
                 }
             }
-            if(room!=0x100 && duo.ticks==90 && std::getenv("KAMITE_HEADLESS") && std::getenv("GHR_DUO_TEST") && std::getenv("GHR_TEST_BOSS_B")){
+            if(room!=0x100 && duo.ticks==90 && std::getenv("KAMITE_HEADLESS") && duoDiagnostics() && std::getenv("GHR_TEST_BOSS_B")){
                 for(auto [enemy,f]:targets){
                     if(!inRam(enemy,0x700) || duo.ticks-f.seen>4)continue;
                     unsigned kind=rd32(r,enemy+0x564),cb=bossCallback(kind);
@@ -809,7 +814,7 @@
                 }
             }
             if(room==0x801 && !dualHeat && duo.ticks==90 && std::getenv("KAMITE_HEADLESS") &&
-               std::getenv("GHR_DUO_TEST") && std::getenv("GHR_TEST_FINAL_PAIR")){
+               duoDiagnostics() && std::getenv("GHR_TEST_FINAL_PAIR")){
                 for(auto [enemy,f]:targets){
                     if(!inRam(enemy,0x1690) || duo.ticks-f.seen>4)continue;
                     KM_INFO(Game,"Pair test kind="<<std::hex<<rd16(r,enemy+0x2fe)<<" hp="<<std::dec<<rds16(r,enemy+0x54a));
@@ -825,7 +830,7 @@
                 }
             }
             if(room==0x801 && duo.ticks==330 && std::getenv("KAMITE_HEADLESS") &&
-               std::getenv("GHR_DUO_TEST") && std::getenv("GHR_TEST_FINAL_PAIR") && std::getenv("GHR_TEST_LATE_JOIN")){
+               duoDiagnostics() && std::getenv("GHR_TEST_FINAL_PAIR") && std::getenv("GHR_TEST_LATE_JOIN")){
                 unsigned side=std::getenv("GHR_TEST_SECOND_LEAD")?0:1;
                 auto lead=side?one:two,enemy=rd32(r,lead+0x694);
                 if(enemy && rd16(r,lead+0x2f4)==0x4200){
@@ -833,9 +838,9 @@
                     if(canJoin(r,side,enemy))partnerAction(r,&cpu,g_runtime,side,enemy,0x4200);
                 }
             }
-            if(room==0x40 && duo.ticks==180 && std::getenv("GHR_DUO_TEST") && std::getenv("GHR_TEST_RING"))
+            if(room==0x40 && duo.ticks==180 && duoDiagnostics() && std::getenv("GHR_TEST_RING"))
                 queueCall(cpu,kDefeatAll,{});
-            if(std::getenv("GHR_DUO_TEST") && std::getenv("GHR_TEST_ROOMS") && duo.ticks==160){
+            if(duoDiagnostics() && std::getenv("GHR_TEST_ROOMS") && duo.ticks==160){
                 unsigned dest=room==0x100?0x101:room==0x101?0x102:room==0x102?0x105:room==0x105?0x104:0;
                 if(std::getenv("GHR_TEST_BOAT"))dest=room==0x100?0x301:0;
                 if(std::getenv("GHR_TEST_RING"))dest=room==0x100?0x40:0;
@@ -879,11 +884,11 @@
                     KM_INFO(Game,"Duo jump "<<std::hex<<dest<<" ok="<<ok);
                 }
             }
-            if(duo.ticks==12 && std::getenv("GHR_DUO_TEST") && std::getenv("GHR_TEST_PREVIEW")){
+            if(duo.ticks==12 && duoDiagnostics() && std::getenv("GHR_TEST_PREVIEW")){
                 auto hud=rd32(r,0x3bd6e8);
                 if(inRam(hud,0x1dc0))queueCall(cpu,0x146978,{hud+0x1cb0,1,1});
             }
-            if(duo.ticks==30 && std::getenv("GHR_DUO_TEST") && (std::getenv("GHR_TEST_GUIDE") || std::getenv("GHR_TEST_GATE"))){
+            if(duo.ticks==30 && duoDiagnostics() && (std::getenv("GHR_TEST_GUIDE") || std::getenv("GHR_TEST_GATE"))){
                 auto q=rd32(r,two+0xf0);
                 bool gate=std::getenv("GHR_TEST_GATE")!=nullptr;
                 bool fence=gate&&std::getenv("GHR_TEST_FENCE");
@@ -895,7 +900,7 @@
                 wrf(r,q,fence?-12.95f:gate?-11.f:-3.39f);wrf(r,q+8,fence?-27.f:gate?-11.f:19.1f);
                 std::memcpy(r+two+0x490,r+q,16);
             }
-            if(std::getenv("GHR_DUO_TEST") && std::getenv("GHR_TEST_STREET")){
+            if(duoDiagnostics() && std::getenv("GHR_TEST_STREET")){
                 auto q=rd32(r,two+0xf0);
                 auto start=[&](float x,float y,float z,float angle){
                     wrf(r,q,x);wrf(r,q+4,y);wrf(r,q+8,z);wrf(r,two+0x104,angle);
@@ -915,10 +920,10 @@
                 }
             }
             if((duo.ticks==45 || duo.ticks==210) && std::getenv("GHR_TEST_DUST") &&
-               std::getenv("GHR_DUO_TEST") && std::getenv("KAMITE_HEADLESS"))
+               duoDiagnostics() && std::getenv("KAMITE_HEADLESS"))
                 queueCall(cpu,0x306528,{0x58,42,0,0,0xffffffffu,0xffffffffu});
             // Repeatable isolated HP hit, while the first player remains in the street.
-            if(std::getenv("GHR_DUO_TEST") && std::getenv("GHR_TEST_BOTH") && duo.ticks>=50 && duo.ticks<=125){
+            if(duoDiagnostics() && std::getenv("GHR_TEST_BOTH") && duo.ticks>=50 && duo.ticks<=125){
                 unsigned i=0;
                 for(auto &it:targets){
                     auto em=it.first;
@@ -948,11 +953,11 @@
                 }
                 if(!std::getenv("GHR_TEST_REVERSE_JOIN") && (duo.ticks==85 || duo.ticks==97))wr32(r,padBase+0x1a4,rd32(r,padBase+0x1a4)|8u);
             }
-            if(std::getenv("GHR_DUO_TEST") && std::getenv("GHR_TEST_REVERSE_JOIN") && (duo.ticks==250 || duo.ticks==258))
+            if(duoDiagnostics() && std::getenv("GHR_TEST_REVERSE_JOIN") && (duo.ticks==250 || duo.ticks==258))
                 wr32(r,padBase+0x1a4,rd32(r,padBase+0x1a4)|8u);
-            if(duo.ticks==70 && std::getenv("GHR_DUO_TEST") && std::getenv("GHR_TEST_STREET") && std::getenv("GHR_TEST_STUN"))
+            if(duo.ticks==70 && duoDiagnostics() && std::getenv("GHR_TEST_STREET") && std::getenv("GHR_TEST_STUN"))
                 wr16(r,two+0x54a,43);
-            if(std::getenv("GHR_DUO_TEST") && std::getenv("GHR_TEST_TWO_WHEELS")){
+            if(duoDiagnostics() && std::getenv("GHR_TEST_TWO_WHEELS")){
                 localmenu::testWheelTick.store(duo.ticks);
                 if(std::getenv("GHR_TEST_WHEEL_BEHIND")){
                     auto t=duo.ticks;
@@ -971,18 +976,18 @@
                     }
                 }
             }
-            if(std::getenv("GHR_DUO_TEST") && std::getenv("GHR_TEST_PANEL") && room==0x100 && duo.ticks==80){
+            if(duoDiagnostics() && std::getenv("GHR_TEST_PANEL") && room==0x100 && duo.ticks==80){
                 auto q=rd32(r,two+0xf0);
                 wrf(r,q,2.6f);wrf(r,q+4,.55f);wrf(r,q+8,-78.48f);wrf(r,two+0x104,3.14159f);
                 std::memcpy(r+two+0x490,r+q,16);
             }
-            if(duo.ticks==65 && std::getenv("GHR_DUO_TEST") && std::getenv("GHR_TEST_RANK")){
+            if(duo.ticks==65 && duoDiagnostics() && std::getenv("GHR_TEST_RANK")){
                 companion.pool.rank[0]=0x34;companion.pool.rank[1]=8;KM_INFO(Game,"TEST rank 2100");
             }
-            if(duo.ticks==3 && std::getenv("GHR_DUO_TEST") && std::getenv("GHR_TEST_ITEM"))
+            if(duo.ticks==3 && duoDiagnostics() && std::getenv("GHR_TEST_ITEM"))
                 queueCall(cpu,0x2923e8,{0x5864f0,rd32(r,two+0xf0),0x3da,0});
             // Test the original Pummel callback against a controlled close-range opponent.
-            if(std::getenv("GHR_DUO_TEST") && std::getenv("GHR_TEST_STUN") && duo.ticks>=55 && duo.ticks<106){
+            if(duoDiagnostics() && std::getenv("GHR_TEST_STUN") && duo.ticks>=55 && duo.ticks<106){
                 for(auto &it:targets){
                     auto em=it.first,pos=rd32(r,em+0xf0),q=rd32(r,two+0xf0);
                     if(!inRam(pos,16)||it.second.target!=two || std::abs(rdf(r,pos)-rdf(r,q))>4.f || std::abs(rdf(r,pos+8)-rdf(r,q+8))>5.f)continue;
@@ -994,7 +999,7 @@
                     break;
                 }
             }
-            if(++duo.age%30==0 && std::getenv("GHR_DUO_TEST")){
+            if(++duo.age%30==0 && duoDiagnostics()){
                 for(auto obj:{one,two}){
                     auto pos=rd32(r,obj+0xf0);
                     KM_INFO(Game,"DUO "<<(obj==one?1:2)<<" t="<<duo.ticks<<" x="<<rdf(r,pos)<<" y="<<rdf(r,pos+4)<<" z="<<rdf(r,pos+8)<<" hp="<<rd16(r,obj+0x54a)<<" m="<<rd32(r,obj+0x428)<<" f="<<rdf(r,obj+0x41c)<<" mode="<<std::hex<<rd32(r,obj+0x2f4)<<" flags="<<rd32(r,obj+0x15f4)<<std::dec<<" guard="<<rdf(r,obj+0x54c)<<" active="<<int(obj==one?r[0x5cb010]:companion.pool.heat[16]));
@@ -1046,13 +1051,13 @@
             ++duo.ticks;
             auto input=ghcoop::inputs.consume();
             auto pad=input.pads[1];
-            if(std::getenv("GHR_DUO_TEST") && std::getenv("GHR_TEST_STREET")){
+            if(duoDiagnostics() && std::getenv("GHR_TEST_STREET")){
                 pad.connected=true;
                 if(!std::getenv("GHR_TEST_STUN") && duo.ticks>80 && duo.ticks%10<3)pad.buttons|=0x8000;
                 if(duo.ticks>90 && duo.ticks%13==1)pad.buttons|=0x2000;
                 if(duo.ticks>=160 && duo.ticks<172)pad.buttons|=0x200;
             }
-            if(std::getenv("GHR_DUO_TEST") && std::getenv("GHR_TEST_BOTH")){
+            if(duoDiagnostics() && std::getenv("GHR_TEST_BOTH")){
                 pad.connected=true;
                 if(duo.ticks==88 && std::getenv("GHR_TEST_STOMP") && std::getenv("KAMITE_HEADLESS"))pad.buttons|=0x2000;
                 if(duo.ticks>(std::getenv("GHR_TEST_JOIN") && !std::getenv("GHR_TEST_REVERSE_JOIN")?135u:85u) && duo.ticks%8==0)pad.buttons|=0x2000;
@@ -1070,7 +1075,7 @@
                 pad.connected=true;
                 if(duo.ticks>100 && duo.ticks%8==1)pad.buttons|=0x2000;
             }
-            if(std::getenv("GHR_DUO_TEST") && std::getenv("KAMITE_HEADLESS") &&
+            if(duoDiagnostics() && std::getenv("KAMITE_HEADLESS") &&
                ((std::getenv("GHR_TEST_PANEL") && duo.ticks==105) ||
                (std::getenv("GHR_TEST_STONE") && duo.room==0x608 && duo.ticks==112))){
                 pad.connected=true;pad.buttons|=0x2000;
@@ -1135,7 +1140,7 @@
             auto restore=[&]{
                 if(separate){
                     companion.pool.readStats(r,save);
-                    if(std::getenv("GHR_DUO_TEST") && duo.ticks%60==0){
+                    if(duoDiagnostics() && duo.ticks%60==0){
                         float h1;std::memcpy(&h1,companion.pool.heat+4,4);
                         KM_INFO(Game,"METERS tick="<<duo.ticks<<" heat="<<h1<<","<<rdf(r,0x5cb004)<<" orbs="<<int(main.orbs[0]+main.orbs[1]+main.orbs[2])<<","<<int(companion.pool.orbs[0]+companion.pool.orbs[1]+companion.pool.orbs[2]));
                     }

@@ -294,7 +294,8 @@ namespace kamite::gpu
 			int w = 0, h = 0; // the texture's size as the GS sizes its source (the unscaled size)
 			u8 alpha_min = 0, alpha_max = 255;
 			u32 used = 0;
-			std::vector<u32> pending; // texels not uploaded yet
+			bool queued=false;
+            std::vector<u32> pending; // texels not uploaded yet
 			// step 4 B: a replacement (the hash cache's is_replacement): the image's own size, format and levels; its data waits in
 			// hd_data / hd_mips until uploaded. hd_wait: the replacement is loading (async): the game's texels for now
 			bool hd = false, hd_wait = false, failed = false;
@@ -322,7 +323,19 @@ namespace kamite::gpu
 			bool alt = false; // dev: KAMITE_GPU_ALT
 		};
 
-		// What the replay's report reads
+        // Only join consecutive, independent triangle lists with the same complete state.
+        // Preserve primitive order, and keep feedback, multi-pass and tracing draws separate.
+        static bool Joinable(const QueuedDraw& a, const QueuedDraw& b, size_t endVertex)
+        {
+            return a.npass==1 && b.npass==1 && !a.under && !b.under && !a.alt && !b.alt &&
+                a.tex==b.tex && a.sampler==b.sampler && a.key[0].Index()==b.key[0].Index() &&
+                a.vp_w==b.vp_w && a.vp_h==b.vp_h && endVertex-a.first_vertex<=65535u &&
+                a.nindices%3==0 && b.nindices%3==0 && a.first_index+a.nindices==b.first_index &&
+                !std::memcmp(a.scissor,b.scissor,sizeof(a.scissor)) &&
+                !std::memcmp(&a.vs,&b.vs,sizeof(a.vs)) && !std::memcmp(&a.ps[0],&b.ps[0],sizeof(a.ps[0]));
+        }
+
+        // What the replay's report reads
 		struct Counts
 		{
 			u64 records = 0, draws = 0, drawn = 0, passes = 0, segments = 0, under_parts = 0, screens[16] = {}, screens_skipped[16] = {};
@@ -1561,7 +1574,7 @@ namespace kamite::gpu
 			{
 				const int i = std::atoi(v.c_str());
 				if (k == "scale")
-					scale = std::max(1.0f, static_cast<float>(std::atof(v.c_str())));
+					scale = std::max(0.5f, static_cast<float>(std::atof(v.c_str())));
 				else if (k == "fxaa")
 					set.fxaa = i != 0;
 				else if (k == "brightness_percent")
@@ -1587,7 +1600,7 @@ namespace kamite::gpu
 			}
 			m_live.clear();
 			// the Internal Resolution as the game's next frame starts (Rescale), FXAA / Brightness from this vsync's picture on
-			if (scale >= 1.0f)
+			if (scale >= 0.5f)
 				m_nextScale = scale;
 			m_set.fxaa = set.fxaa, m_set.brightness = set.brightness;
 			if (set.trilinear != m_set.trilinear)
@@ -1909,8 +1922,7 @@ namespace kamite::gpu
 			if (m_segRt != &rt || m_segDs != ds)
 				Flush();
 			m_segRt = &rt, m_segDs = ds;
-			if (tex && tex->tex == nullptr)
-				m_uploads.push_back(tex);
+			if(tex && !tex->tex && !tex->queued){tex->queued=true; m_uploads.push_back(tex);}
 			QueuedDraw q;
 			q.npass = plan.npass;
 			for (u32 i = 0; i < plan.npass; i++)
@@ -1926,14 +1938,24 @@ namespace kamite::gpu
 			q.first_index = static_cast<u32>(m_idx.size());
 			q.nindices = static_cast<u32>(plan.idx.size());
 			m_verts.insert(m_verts.end(), plan.verts.begin(), plan.verts.end());
-			m_idx.insert(m_idx.end(), plan.idx.begin(), plan.idx.end());
+
 			std::memcpy(q.scissor, plan.scissor, sizeof(q.scissor));
 			q.vp_w = plan.rt_w, q.vp_h = plan.rt_h;
 			q.alt = Traced() && static_cast<int>(m_frame) == m_altFrame && static_cast<int>(m_traceDraw) + 1 == m_altDraw; // dev: KAMITE_GPU_ALT
-			m_draws.push_back(q);
-		}
+			if (!m_draws.empty() && !Traced() && Joinable(m_draws.back(),q,m_verts.size()))
+            {
+                auto& prev=m_draws.back();
+                const u32 base=q.first_vertex-prev.first_vertex;
+                for (auto index : plan.idx)
+                    m_idx.push_back(static_cast<u16>(base+index));
+                prev.nindices+=q.nindices;
+                return;
+            }
+            m_idx.insert(m_idx.end(),plan.idx.begin(),plan.idx.end());
+            m_draws.push_back(q);
+        }
 
-		// B_SUM: the shader blends with a copy of the picture made just before; a triangle over another of the same draw
+        // B_SUM: the shader blends with a copy of the picture made just before; a triangle over another of the same draw
 		// sees what that one left (compat/NativeRenderVK.cpp Submit, ApartFrom)
 		bool TrianglesMeet(const Vtx* const* a, const Vtx* const* b)
 		{
@@ -2035,37 +2057,64 @@ namespace kamite::gpu
 
 		void Renderer::Upload(SDL_GPUCopyPass* cp)
 		{
-			// textures first used in this segment
-			for (CachedTexture* t : m_uploads)
-			{
-				if (t->tex || t->failed)
-					continue;
-				if (t->hd)
-				{
-					UploadHd(cp, *t);
-					continue;
-				}
-				SDL_GPUTextureCreateInfo ci = {};
-				ci.type = SDL_GPU_TEXTURETYPE_2D;
-				ci.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-				ci.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
-				ci.width = static_cast<u32>(t->w), ci.height = static_cast<u32>(t->h), ci.layer_count_or_depth = 1, ci.num_levels = 1;
-				t->tex = SDL_CreateGPUTexture(m_dev, &ci);
-				const u32 bytes = static_cast<u32>(t->pending.size() * 4u);
-				SDL_GPUTransferBufferCreateInfo ti = {SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, bytes, 0};
-				SDL_GPUTransferBuffer* tb = SDL_CreateGPUTransferBuffer(m_dev, &ti);
-				std::memcpy(SDL_MapGPUTransferBuffer(m_dev, tb, false), t->pending.data(), bytes);
-				SDL_UnmapGPUTransferBuffer(m_dev, tb);
-				SDL_GPUTextureTransferInfo src = {tb, 0, static_cast<u32>(t->w), static_cast<u32>(t->h)};
-				SDL_GPUTextureRegion dst = {t->tex, 0, 0, 0, 0, 0, static_cast<u32>(t->w), static_cast<u32>(t->h), 1};
-				SDL_UploadToGPUTexture(cp, &src, &dst, false);
-				SDL_ReleaseGPUTransferBuffer(m_dev, tb);
-				m_n.texture_bytes += bytes;
-				t->pending.clear();
-				t->pending.shrink_to_fit();
-			}
-			m_uploads.clear();
-			// the segment's vertices and indices
+			// Pack new RGBA textures in a single staging buffer for this segment.
+            // Independent HD uploads may have compressed data or mip levels.
+            u32 totalTex=0;
+            for(auto* t:m_uploads){
+                t->queued=false;
+                if(!t->tex && !t->failed && !t->hd)
+                    totalTex+=(static_cast<u32>(t->pending.size()*4u)+511u)&~511u;
+            }
+            if(totalTex){
+                SDL_GPUTransferBufferCreateInfo ti={SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,totalTex,0};
+                auto* staging=totalTex<=(4u<<20) ? SDL_CreateGPUTransferBuffer(m_dev,&ti) : nullptr;
+                auto* mapped=staging?static_cast<u8*>(SDL_MapGPUTransferBuffer(m_dev,staging,false)):nullptr;
+                if(mapped){
+                    u32 at=0;
+                    for(auto* t:m_uploads){
+                        if(t->tex || t->failed || t->hd)continue;
+                        const u32 bytes=static_cast<u32>(t->pending.size()*4u);
+                        std::memcpy(mapped+at,t->pending.data(),bytes);
+                        at+=(bytes+511u)&~511u;
+                    }
+                    SDL_UnmapGPUTransferBuffer(m_dev,staging);
+                }
+                u32 at=0;
+                for(auto* t:m_uploads){
+                    if(t->tex || t->failed || t->hd)continue;
+                    const u32 bytes=static_cast<u32>(t->pending.size()*4u);
+                    const u32 offset=at;
+                    at+=(bytes+511u)&~511u;
+                    SDL_GPUTransferBuffer* tb=staging;
+                    if(!mapped){
+                        SDL_GPUTransferBufferCreateInfo small={SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,bytes,0};
+                        tb=SDL_CreateGPUTransferBuffer(m_dev,&small);
+                        void* data=tb?SDL_MapGPUTransferBuffer(m_dev,tb,false):nullptr;
+                        if(!data){if(tb)SDL_ReleaseGPUTransferBuffer(m_dev,tb);continue;}
+                        std::memcpy(data,t->pending.data(),bytes);
+                        SDL_UnmapGPUTransferBuffer(m_dev,tb);
+                    }
+                    SDL_GPUTextureCreateInfo ci={};
+                    ci.type=SDL_GPU_TEXTURETYPE_2D;
+                    ci.format=SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+                    ci.usage=SDL_GPU_TEXTUREUSAGE_SAMPLER;
+                    ci.width=u32(t->w);ci.height=u32(t->h);ci.layer_count_or_depth=ci.num_levels=1;
+                    t->tex=SDL_CreateGPUTexture(m_dev,&ci);
+                    if(t->tex){
+                        SDL_GPUTextureTransferInfo src={tb,mapped?offset:0u,ci.width,ci.height};
+                        SDL_GPUTextureRegion dst={t->tex,0,0,0,0,0,ci.width,ci.height,1};
+                        SDL_UploadToGPUTexture(cp,&src,&dst,false);
+                        m_n.texture_bytes+=bytes;
+                        std::vector<u32>().swap(t->pending);
+                    }
+                    if(!mapped)SDL_ReleaseGPUTransferBuffer(m_dev,tb);
+                }
+                if(staging)SDL_ReleaseGPUTransferBuffer(m_dev,staging);
+            }
+            for(auto* t:m_uploads)
+                if(!t->tex && !t->failed && t->hd)UploadHd(cp,*t);
+            m_uploads.clear();
+            // the segment's vertices and indices
 			const u32 vbytes = static_cast<u32>(m_verts.size() * sizeof(Vtx)), ibytes = static_cast<u32>(m_idx.size() * 2u);
 			const auto grow = [&](SDL_GPUBuffer*& b, u32& cap, u32 need, SDL_GPUBufferUsageFlags usage) {
 				if (cap >= need && b)
@@ -2123,9 +2172,13 @@ namespace kamite::gpu
 			di.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
 			di.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
 			const SDL_FColor constants = {0.0f, 0.0f, 0.0f, 128.0f / 255.0f};
-			const auto begin = [&]()
-			{
-				SDL_GPURenderPass* r = SDL_BeginGPURenderPass(m_cmd, &ci, 1, m_segDs ? &di : nullptr);
+			const QueuedDraw* prior=nullptr;
+            SDL_GPUGraphicsPipeline* bound=nullptr;
+            const DrawPS* fragment=nullptr;
+            const auto begin = [&]()
+            {
+                prior=nullptr;bound=nullptr;fragment=nullptr;
+                SDL_GPURenderPass* r = SDL_BeginGPURenderPass(m_cmd, &ci, 1, m_segDs ? &di : nullptr);
 				SDL_GPUBufferBinding vb = {m_vbuf, 0};
 				SDL_BindGPUVertexBuffers(r, 0, &vb, 1);
 				SDL_GPUBufferBinding ib = {m_ibuf, 0};
@@ -2140,13 +2193,19 @@ namespace kamite::gpu
 				// (llvmpipe sets some edges up another way under a flipped viewport: vkrepro, swap-plan.md "the fourth chat")
 				const SDL_GPUViewport vp = m_flipY ? SDL_GPUViewport{0.0f, 0.0f, static_cast<float>(q.vp_w), static_cast<float>(q.vp_h), 0.0f, 1.0f} :
 													  SDL_GPUViewport{0.0f, static_cast<float>(q.vp_h), static_cast<float>(q.vp_w), -static_cast<float>(q.vp_h), 0.0f, 1.0f};
-				SDL_SetGPUViewport(r, &vp);
-				const SDL_Rect sc = {q.scissor[0], q.scissor[1], std::max(0, q.scissor[2] - q.scissor[0]), std::max(0, q.scissor[3] - q.scissor[1])};
-				SDL_SetGPUScissor(r, &sc);
-				const SDL_GPUTextureSamplerBinding sb[2] = {{q.tex && q.tex->tex ? q.tex->tex : m_null, q.tex ? Sampler(q.sampler) : m_point},
+				if(!prior || prior->vp_w!=q.vp_w || prior->vp_h!=q.vp_h)
+                    SDL_SetGPUViewport(r, &vp);
+                const SDL_Rect sc = {q.scissor[0], q.scissor[1], std::max(0, q.scissor[2] - q.scissor[0]), std::max(0, q.scissor[3] - q.scissor[1])};
+				if(!prior || std::memcmp(q.scissor,prior->scissor,sizeof(q.scissor)))
+                    SDL_SetGPUScissor(r, &sc);
+                if(!prior || prior->tex!=q.tex || prior->sampler!=q.sampler || prior->under!=q.under){
+                const SDL_GPUTextureSamplerBinding sb[2] = {{q.tex && q.tex->tex ? q.tex->tex : m_null, q.tex ? Sampler(q.sampler) : m_point},
 					{q.under ? m_under : m_null, m_point}};
 				SDL_BindGPUFragmentSamplers(r, 0, sb, 2);
-				SDL_PushGPUVertexUniformData(m_cmd, 0, &q.vs, sizeof(q.vs));
+                }
+                if(!prior || std::memcmp(&prior->vs,&q.vs,sizeof(q.vs)))
+                    SDL_PushGPUVertexUniformData(m_cmd, 0, &q.vs, sizeof(q.vs));
+                prior=q.alt ? nullptr : &q;
 			};
 			for (const QueuedDraw& q : m_draws)
 			{
@@ -2181,7 +2240,8 @@ namespace kamite::gpu
 				for (u32 i = 0; i < q.npass; i++)
 				{
 					SDL_GPUGraphicsPipeline* p = m_drawPipes[q.key[i].Index()];
-					if (q.alt && i < 2) // dev: KAMITE_GPU_ALT
+					if(q.alt){bound=nullptr;fragment=nullptr;}
+                    if (q.alt && i < 2) // dev: KAMITE_GPU_ALT
 					{
 						if (!m_altVS)
 							m_altVS = FileShader(m_altDir + "/vs.spv", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
@@ -2210,8 +2270,14 @@ namespace kamite::gpu
 						++m_n.pipelines_late;
 						continue;
 					}
-					SDL_BindGPUGraphicsPipeline(rp, p);
-					SDL_PushGPUFragmentUniformData(m_cmd, 0, &q.ps[i], sizeof(q.ps[i]));
+					if(bound!=p){
+                        SDL_BindGPUGraphicsPipeline(rp,p);
+                        bound=p;
+                    }
+                    if(!fragment || std::memcmp(fragment,&q.ps[i],sizeof(q.ps[i]))){
+                        SDL_PushGPUFragmentUniformData(m_cmd,0,&q.ps[i],sizeof(q.ps[i]));
+                        fragment=&q.ps[i];
+                    }
 					SDL_DrawGPUIndexedPrimitives(rp, q.nindices, 1, q.first_index, static_cast<Sint32>(q.first_vertex), 0);
 					++m_n.passes;
 				}
@@ -2684,9 +2750,13 @@ namespace kamite::gpu
 				SDL_GPUTexture* last = PostPasses(page.tex, ow, oh, post) ? post : page.tex;
 				Cmd();
 				PublishShown(m_dev, m_cmd, last, ow, oh, page.uw, page.uh, m_shownLines, m_mobileEye);
-				for (auto it = m_textures.begin(); it != m_textures.end();) // as below (GSTextureCache::AgeHashCache)
+				// Walk the cache every fourth frame, retaining recently used textures.
+                // On memory-constrained devices check every second frame instead.
+                static const bool small=std::getenv("DI_SMALL_RAM")!=nullptr;
+                if((m_frame & (small?1u:3u))==0)
+                for (auto it = m_textures.begin(); it != m_textures.end();) // as below (GSTextureCache::AgeHashCache)
 				{
-					if (m_frame - it->second->used > 30u)
+					if (m_frame - it->second->used > (small ? 28u : 30u))
 					{
 						if (it->second->tex)
 							SDL_ReleaseGPUTexture(m_dev, it->second->tex);
@@ -3529,6 +3599,7 @@ namespace kamite::gpu
 			std::mutex m;
 			std::condition_variable cv;
 			std::deque<std::vector<u8>> chunks;
+            std::vector<std::vector<u8>> recycled; // at most four common-size blocks
 			bool stop = false;
 			std::vector<u8> pending; // the render thread's: bytes of a record not whole yet
 			std::unique_ptr<Renderer> renderer;
@@ -3562,6 +3633,7 @@ namespace kamite::gpu
 				SDL_GPUTexture* tex = nullptr;
 				int w = 0, h = 0;
 				bool split = false;
+                bool presenting = false; // pinned between acquisition and submission of the host fence
                 bool blank = false;	  // Merge had nothing: black
 				int nw = 0, nh = 0;	  // its size in GS pixels (the overlays' mapping)
 				u32 lines = 0;		  // its hitbox lines (host_ui LinesForPicture)
@@ -3589,7 +3661,10 @@ namespace kamite::gpu
 			s.sun_question = question;
 			std::copy(std::begin(depth), std::end(depth), std::begin(s.sun_depth));
 		}
-		constexpr size_t kMaxChunks = 64; // the list's chunks (64-200 KB each) the render thread may be behind
+		static size_t QueueLimit(){
+            static const size_t limit=std::getenv("DI_SMALL_RAM") ? 16u : 48u;
+            return limit;
+        } // the list's chunks (64-200 KB each) the render thread may be behind
 
 		void PublishShown(SDL_GPUDevice* dev, SDL_GPUCommandBuffer*& cmd, SDL_GPUTexture* from, int w, int h, int nw, int nh, u32 lines, u32 eye)
 		{
@@ -3599,7 +3674,7 @@ namespace kamite::gpu
 			for (int i = 0; i < 3 && pick < 0; i++)
 			{
 				Shared::Shown& slot = s.shown[static_cast<size_t>(i)];
-				if (i == s.shown_latest)
+				if (i == s.shown_latest || slot.presenting)
 					continue;
 				if (slot.fence && SDL_QueryGPUFence(dev, slot.fence))
 				{
@@ -3616,7 +3691,7 @@ namespace kamite::gpu
 			}
 			Shared::Shown& slot = s.shown[static_cast<size_t>(pick)];
 			slot.blank = from == nullptr;
-            slot.split = from && eye && h >= 2;
+            slot.split = from && eye && h >= 2 && w >= 2;
             const Shared::Shown* prev = s.shown_latest < 0 ? nullptr : &s.shown[s.shown_latest];
 			slot.nw = nw, slot.nh = nh;
 			slot.lines = lines;
@@ -3640,20 +3715,22 @@ namespace kamite::gpu
 				// Render alternating cameras at game speed. Retain the other half on the GPU.
                 // The latest slot stays immutable until our submission. The queue orders both copies.
                 if (slot.split) {
-                    const u32 mid = static_cast<u32>(h)/2;
-                    const u32 top = eye==1 ? 0 : mid;
+                    static const bool vertical = std::getenv("DI_VERTICAL")!=nullptr;
+                    const u32 extent=vertical ? u32(w) : u32(h),mid=extent/2;
+                    const u32 start=eye==1 ? 0 : mid, count=eye==1 ? mid : extent-mid;
                     const bool keep = prev && prev->split && prev->tex && prev->w==w && prev->h==h;
                     if (keep) {
-                        const u32 y = eye==1 ? mid : 0;
+                        const u32 offset=eye==1 ? mid : 0;
                         SDL_GPUCopyPass* cp = SDL_BeginGPUCopyPass(cmd);
-                        SDL_GPUTextureLocation a = {prev->tex,0,0,0,y,0};
-                        SDL_GPUTextureLocation b = {slot.tex,0,0,0,y,0};
-                        SDL_CopyGPUTextureToTexture(cp,&a,&b,u32(w),eye==1 ? u32(h)-mid : mid,1,false);
+                        SDL_GPUTextureLocation a = {prev->tex,0,0,vertical?offset:0,vertical?0:offset,0};
+                        SDL_GPUTextureLocation b = a;
+                        b.texture=slot.tex;
+                        SDL_CopyGPUTextureToTexture(cp,&a,&b,vertical?extent-count:u32(w),vertical?u32(h):extent-count,1,false);
                         SDL_EndGPUCopyPass(cp);
                     }
                     SDL_GPUBlitInfo bi = {};
                     bi.source = {from,0,0,0,0,u32(w),u32(h)};
-                    bi.destination = {slot.tex,0,0,0,top,u32(w),eye==1 ? mid : u32(h)-mid};
+                    bi.destination = {slot.tex,0,0,vertical?start:0,vertical?0:start,vertical?count:u32(w),vertical?u32(h):count};
                     bi.load_op=keep ? SDL_GPU_LOADOP_LOAD : SDL_GPU_LOADOP_CLEAR;
                     bi.clear_color={0.0f,0.0f,0.0f,1.0f};
                     bi.filter=SDL_GPU_FILTER_LINEAR;
@@ -3810,11 +3887,23 @@ namespace kamite::gpu
 				presentedSeq = s.shown_seq;
 				slotIndex = s.shown_latest;
 				if (slotIndex >= 0)
-					slot = s.shown[static_cast<size_t>(slotIndex)];
+					{
+                    auto& selected=s.shown[static_cast<size_t>(slotIndex)];
+                    selected.presenting=true;
+                    slot=selected;
+                }
 			}
-			SDL_GPUCommandBuffer* cb = SDL_AcquireGPUCommandBuffer(dev);
-			if (!cb)
-				return;
+			struct Pin {
+                Shared& owner;
+                int index;
+                ~Pin(){
+                    if(index<0)return;
+                    std::lock_guard<std::mutex> lock(owner.shown_m);
+                    owner.shown[static_cast<size_t>(index)].presenting=false;
+                }
+            } pin{s,slotIndex};
+            SDL_GPUCommandBuffer* cb = SDL_AcquireGPUCommandBuffer(dev);
+            if (!cb)return;
 			SDL_GPUTexture* sc = nullptr;
 			Uint32 sw = 0, sh = 0;
 			if (!SDL_WaitAndAcquireGPUSwapchainTexture(cb, win, &sc, &sw, &sh) || !sc)
@@ -3857,7 +3946,8 @@ namespace kamite::gpu
 				Shared::Shown& held = s.shown[static_cast<size_t>(slotIndex)];
 				if (held.fence)
 					SDL_ReleaseGPUFence(dev, held.fence);
-				held.fence = f; // PublishShown leaves this slot alone until the present has read it
+				held.presenting=false;pin.index=-1;
+                held.fence = f; // PublishShown leaves this slot alone until the present has read it
 			}
 			else if (f)
 			{
@@ -3925,25 +4015,42 @@ namespace kamite::gpu
 			}
 		}
 
-		void Tap(const uint8_t* bytes, size_t size)
+		void QueueBlock(const uint8_t* bytes, size_t size, std::vector<u8>* owned)
 		{
 			Shared& s = S();
 			std::unique_lock<std::mutex> lock(s.m);
 			if (!s.on)
 				return;
-			s.chunks.emplace_back(bytes, bytes + size);
+			if(owned){
+                s.chunks.emplace_back();
+                s.chunks.back().swap(*owned);
+                if(!s.recycled.empty()){
+                    owned->swap(s.recycled.back());
+                    s.recycled.pop_back();
+                    owned->clear();
+                }
+            }else if(s.recycled.empty())
+                s.chunks.emplace_back(bytes, bytes + size);
+            else {
+                s.chunks.emplace_back(std::move(s.recycled.back()));
+                s.recycled.pop_back();
+                s.chunks.back().assign(bytes,bytes+size);
+            }
 			s.cv.notify_one();
 			// the swap's step 5 item 4, stage A: no GS thread's queue holds the game back any more: a
 			// render thread behind waits the front end here, so the list can't pile up (ELVIS_1MINUTE on lavapipe: 3.9 GB, killed).
 			// Not before the settings: records wait for them (Run), and the first chunk comes before them (gs_list_backend.cpp)
-			if (s.settled && s.chunks.size() >= kMaxChunks)
+			if (s.settled && s.chunks.size() >= QueueLimit())
 			{
 				++s.tap_waits;
-				s.room_cv.wait(lock, [&] { return s.stop || !s.on || s.chunks.size() < kMaxChunks / 2; });
+				s.room_cv.wait(lock, [&] { return s.stop || !s.on || s.chunks.size() < QueueLimit() / 2; });
 			}
 		}
 
-		void OptionTap(const char* key, const char* value)
+		void Tap(const uint8_t* bytes, size_t size){QueueBlock(bytes,size,nullptr);}
+        void TakeBlock(std::vector<u8>& block){QueueBlock(nullptr,0,&block);}
+
+        void OptionTap(const char* key, const char* value)
 		{
 			Shared& s = S();
 			if (std::strcmp(key, "settled") == 0)
@@ -3988,7 +4095,7 @@ namespace kamite::gpu
 			const float f = static_cast<float>(std::atof(value));
 			const int i = std::atoi(value);
 			if (k == "scale")
-				s.settings.scale = std::max(1.0f, f);
+				s.settings.scale = std::max(0.5f, f);
 			else if (k == "crunchy")
 				s.settings.crunchy = std::clamp(i, 0, 2);
 			else if (k == "trilinear")
@@ -4038,15 +4145,17 @@ namespace kamite::gpu
 				gen = s.settings_gen;
 			}
 			bool unsettled = false;
-			for (;;)
+            std::vector<u8> chunk;
+            for (;;)
 			{
 				// The GS opens at its first packet, after the frame list handed that chunk here (gs_frontend.cpp: take() taps it,
 				// then RawGif): its settings ("scale" and the rest, then "settled") come after the first records, so records wait
 				// for them (KICK_ROCKS at 2x: pictures 0 / 1 drawn at 1x when the thread got there first). A GS that never says
 				// (no GS process): drawn with the defaults once 4096 chunks wait, or at the end.
-				std::vector<u8> chunk;
 				{
-					std::unique_lock<std::mutex> lock(s.m);
+                    std::unique_lock<std::mutex> lock(s.m);
+                    if(chunk.capacity() && chunk.capacity()<=262144 && s.recycled.size()<4)
+                        s.recycled.emplace_back(std::move(chunk));
 					s.cv.wait(lock, [&] {
 						return s.stop || (s.snap_req && s.chunks.empty()) || (!s.chunks.empty() && (s.settled || s.chunks.size() >= 4096u));
 					});
@@ -4073,7 +4182,7 @@ namespace kamite::gpu
 					}
 					chunk = std::move(s.chunks.front());
 					s.chunks.pop_front();
-					if (s.chunks.size() < kMaxChunks / 2)
+					if (s.chunks.size() < QueueLimit() / 2)
 						s.room_cv.notify_all();
 				}
 				{
@@ -4088,15 +4197,19 @@ namespace kamite::gpu
 						s.renderer->OpenTextures(s.tex_open, s.tex_adds);
 					}
 				}
-				s.pending.insert(s.pending.end(), chunk.begin(), chunk.end());
-				const size_t whole = WholeRecords(s.pending);
-				if (whole && s.open_ok)
-				{
-					s.renderer->Records(s.pending.data(), whole);
-				}
-				if (s.open_ok)
-					s.renderer->CollectSuns(false);
-				s.pending.erase(s.pending.begin(), s.pending.begin() + static_cast<std::ptrdiff_t>(whole));
+				// Complete blocks go straight to Records. Keep just the unfinished suffix.
+                if(s.pending.empty()){
+                    const size_t whole=WholeRecords(chunk);
+                    if(whole && s.open_ok)s.renderer->Records(chunk.data(),whole);
+                    if(whole<chunk.size())
+                        s.pending.assign(chunk.begin()+static_cast<std::ptrdiff_t>(whole),chunk.end());
+                }else{
+                    s.pending.insert(s.pending.end(),chunk.begin(),chunk.end());
+                    const size_t whole=WholeRecords(s.pending);
+                    if(whole && s.open_ok)s.renderer->Records(s.pending.data(),whole);
+                    if(whole)s.pending.erase(s.pending.begin(),s.pending.begin()+static_cast<std::ptrdiff_t>(whole));
+                }
+                if(s.open_ok)s.renderer->CollectSuns(false);
 			}
 		}
 		// Stage A (gs_list_backend.h SnapshotFn; the EE thread, the front end's lock held, the list handed on): the render thread
@@ -4163,7 +4276,8 @@ namespace kamite::gpu
 		}
 		ps2x::gs::frame::setTap(&Tap);
 		GSListBackend::SetSnapshotHook(&SnapshotHook);
-		ps2x::host::SetPresenter(&PresentOnHost); // the device opens at the first present (the window's thread)
+		ps2x::gs::frame::setBlockTap(&TakeBlock);
+        ps2x::host::SetPresenter(&PresentOnHost); // the device opens at the first present (the window's thread)
 		std::fprintf(stderr, "[gpu] play: the frame list taken from the start\n");
 		return true;
 	}
@@ -4186,7 +4300,8 @@ namespace kamite::gpu
 		if (!s.renderer)
 			return;
 		GSListBackend::SetSnapshotHook(nullptr);
-		ps2x::gs::frame::setTap(nullptr);
+		ps2x::gs::frame::setBlockTap(nullptr);
+        ps2x::gs::frame::setTap(nullptr);
 		{
 			std::lock_guard<std::mutex> lock(s.m);
 			s.stop = true;
@@ -4200,7 +4315,7 @@ namespace kamite::gpu
 		if (report)
 		{
 			std::fprintf(report, "gpu the list's back pressure: the front end waited %llu times for the render thread (%zu chunks behind)\n",
-				static_cast<unsigned long long>(s.tap_waits), kMaxChunks);
+				static_cast<unsigned long long>(s.tap_waits), QueueLimit());
 		}
 		s.renderer.reset();
 	}

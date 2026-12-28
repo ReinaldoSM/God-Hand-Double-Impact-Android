@@ -223,8 +223,10 @@ namespace kamite::host_ui
 		if (!dd || (dd->CmdListsCount == 0 && (!dd->Textures || dd->Textures->empty())))
 			return;
 		ImGui_ImplSDLGPU3_PrepareDrawData(dd, cb); // the vertices and the font atlas's updates (copy passes)
-		SDL_GPUColorTargetInfo ct = {};
-		ct.texture = swapchain;
+		// Texture updates still run above. Do not reload/store the screen for an empty overlay.
+        if(dd->TotalIdxCount==0 && dd->CmdListsCount==0)return;
+        SDL_GPUColorTargetInfo ct = {};
+        ct.texture = swapchain;
 		ct.load_op = SDL_GPU_LOADOP_LOAD;
 		ct.store_op = SDL_GPU_STOREOP_STORE;
 		SDL_GPURenderPass* rp = SDL_BeginGPURenderPass(cb, &ct, 1, nullptr);

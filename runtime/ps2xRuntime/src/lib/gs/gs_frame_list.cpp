@@ -44,6 +44,7 @@ namespace ps2x::gs::frame
 
         std::atomic<bool> g_on{false};
         std::atomic<Tap> g_tap{nullptr};
+        std::atomic<BlockTap> g_blockTap{nullptr};
 
         uint32_t primClass(uint64_t prim)
         {
@@ -808,7 +809,8 @@ namespace ps2x::gs::frame
                 }
         ++g.stats.frames;
         {
-            std::vector<std::string> live;
+            thread_local std::vector<std::string> live;
+            live.clear();
             {
                 std::lock_guard<std::mutex> lock(g_liveMutex);
                 live.swap(g_live);
@@ -879,6 +881,22 @@ namespace ps2x::gs::frame
         const size_t at = g.out.size();
         g.out.resize(at + bytes);
         std::memcpy(g.out.data() + at, data, bytes);
+    }
+
+    void setBlockTap(BlockTap tap){g_blockTap.store(tap,std::memory_order_release);}
+
+    bool handOff(bool whole)
+    {
+        if (!on() || g.out.empty() || (!whole && g.out.size() < (64u << 10)))return false;
+        // Keep large uploads on the bounded, sliced path; snapshots still use take().
+        if(g.out.size()>(200u<<10) || g.out.capacity()>(512u<<10))return false;
+        const auto tap=g_blockTap.load(std::memory_order_acquire);
+        if(!tap)return false;
+        g.stats.bytes+=g.out.size();
+        ++g.stats.chunks;
+        tap(g.out);
+        g.out.clear();
+        return true;
     }
 
     bool take(std::vector<uint8_t> &out, bool whole)

@@ -743,7 +743,7 @@ void GS::handOn(bool all)
     if (!ps2x::gs::frame::on())
         return;
     thread_local std::vector<uint8_t> chunk;
-    while (ps2x::gs::frame::take(chunk, all))
+    while (ps2x::gs::frame::handOff(all) || ps2x::gs::frame::take(chunk, all))
     {
     }
 }

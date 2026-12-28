@@ -1,10 +1,12 @@
 // Double Impact Android, Morebs. Send the current camera along the GS command stream.
 #include "ghview.h"
+#include "mobile_view.h"
 #include "skins.h"
 #include "runtime/gs/gs_frame_list.h"
 namespace di_view {
     inline void notify(unsigned serial) {
         const auto seq=serial&0x1fffffffu;
+        splitActive=seq!=0;
         ps2x::gs::frame::liveOption("di_eye",seq==0?"0":(seq&1)?"1":"2");
     }
 }

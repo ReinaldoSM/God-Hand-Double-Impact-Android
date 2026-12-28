@@ -21,7 +21,18 @@ public class TestActivity extends Activity {
     private File game,iso;
     private LinearLayout main,options,updatePanel;
     private final Updates updates=new Updates(this);
-    private int scale;
+    private static final int[] SCALES={50,75,100,125,150,175,200,250,300,400};
+    private int scale,touch;
+    private boolean vertical;
+    private int requiredPads(){return touch==0 ? 2 : 1;}
+    private String padHint(){
+        if(touch==0)return "Conecte dois controles por Bluetooth ou USB OTG.";
+        return "P"+touch+" na tela. Conecte um controle para P"+(3-touch)+".";
+    }
+    private String scaleLabel(){
+        if(scale==100)return "1× (PS2)";
+        return Float.toString(scale/100f).replace(".0","").replace('.',',')+"×";
+    }
     private final int[] skin={0,4}; // Import Alpha 03 preferences on first run.
     private boolean skipIntro,preparing;
     private boolean gles,fxaa,depth;
@@ -78,7 +89,10 @@ public class TestActivity extends Activity {
         prefs=getPreferences(MODE_PRIVATE);
         for(int i=0;i<2;i++)skin[i]=Math.max(0,Math.min(11,prefs.getInt("skin"+i,skin[i])));
         skipIntro=prefs.getBoolean("skipIntro",false);
-        scale=Math.max(1,Math.min(3,prefs.getInt("scale",1)));
+        scale=prefs.getInt("scalePercent",100*prefs.getInt("scale",1));
+        if(Arrays.binarySearch(SCALES,scale)<0)scale=100;
+        vertical=prefs.getBoolean("vertical",true);
+        touch=Math.max(0,Math.min(2,prefs.getInt("touchPlayer",0)));
         
         fxaa=prefs.getBoolean("fxaa",false);
         depth=prefs.getBoolean("depth",false);
@@ -162,7 +176,7 @@ public class TestActivity extends Activity {
         logo.setSingleLine();logo.setAutoSizeTextTypeUniformWithConfiguration(17,38,1,android.util.TypedValue.COMPLEX_UNIT_SP);
         logo.setShadowLayer(2f,0,px(2),0xff8c2915);
         label(main,"Morebs   •   Base God Hand Rearmed",13,MUTED,false);
-        label(main,"Co-op em tela dividida. Conecte dois controles para jogar.",14,PAPER,false);
+        label(main,padHint(),14,PAPER,false);
         if(preparing){label(options,"Preparando personagens…",18,GOLD,true);options.addView(new ProgressBar(this));return;}
         if(copying.get()){
             label(options,"Importando e verificando a ISO…",18,GOLD,true);
@@ -181,16 +195,18 @@ public class TestActivity extends Activity {
 
         List<String> devices=pads();
         label(main,"CONTROLES   /   BLUETOOTH + USB OTG",14,GOLD,true);
-        testStatus=label(main,devices.isEmpty()?"Conecte dois controles físicos.":String.join("\n",devices),13,PAPER,false);
+        testStatus=label(main,devices.isEmpty()?padHint():String.join("\n",devices),13,PAPER,false);
         button(main,testing?"Sair do teste  •  B":"Testar botões",false,()->{
             testing=!testing;lastKeys.clear();refresh();
         });
+        button(options,"Divisão    "+(vertical?"Vertical  •  lado a lado":"Horizontal  •  cima e baixo"),false,()->{vertical=!vertical;save();});
+        button(options,"Controles na tela    "+(touch==0?"Desligados":"P"+touch),false,()->{touch=(touch+1)%3;message="";save();});
         button(options,"Pular introdução    "+(skipIntro?"Sim":"Não"),false,()->{
             skipIntro=!skipIntro;prefs.edit().putBoolean("skipIntro",skipIntro).apply();refresh();
         });
         label(options,"DESEMPENHO",17,GOLD,true);
-        button(options,"Perfil leve   •   1×   /   60 FPS",false,()->{scale=1;gles=false;fxaa=false;depth=false;filtering=1;save();});
-        button(options,"Resolução interna    "+scale+"×",false,()->{scale=scale%3+1;save();});
+        button(options,"Perfil leve   •   0,75×   /   60 FPS",false,()->{scale=75;gles=false;fxaa=false;depth=false;filtering=1;save();});
+        button(options,"Resolução interna    "+scaleLabel(),false,()->{scale=SCALES[(Arrays.binarySearch(SCALES,scale)+1)%SCALES.length];save();});
         label(options,"Jogo a 60 FPS",15,GOLD,true);
         button(options,"Gráficos    "+(gles?"OpenGL ES":"Vulkan • automático"),false,()->{gles=!gles;save();});
         button(options,"Suavização FXAA    "+(fxaa?"Sim":"Não"),false,()->{fxaa=!fxaa;save();});
@@ -199,12 +215,12 @@ public class TestActivity extends Activity {
         label(options,"As câmeras alternam a cada quadro. A 60 FPS, cada jogador recebe até 30 imagens por segundo.",13,MUTED,false);
     }
     private void save(){
-        prefs.edit().putInt("scale",scale).remove("fast").putBoolean("gles",gles)
+        prefs.edit().putInt("scalePercent",scale).putBoolean("vertical",vertical).putInt("touchPlayer",touch).remove("fast").putBoolean("gles",gles)
             .putBoolean("fxaa",fxaa).putBoolean("depth",depth).putInt("filter",filtering).apply();
         refresh();
     }
     private void start(){
-        if(pads().size()<2){message="Conecte dois controles por Bluetooth ou USB OTG.";refresh();return;}
+        if(pads().size()<requiredPads()){message=padHint();refresh();return;}
         if(preparing)return;
 
         preparing=true;refresh();
@@ -218,7 +234,7 @@ public class TestActivity extends Activity {
             }
             runOnUiThread(()->{
                 preparing=false;
-                if(!isFinishing()&&!isDestroyed()&&hasWindowFocus()&&pads().size()>=2)launch();
+                if(!isFinishing()&&!isDestroyed()&&hasWindowFocus()&&pads().size()>=requiredPads())launch();
                 else refresh();
             });
         },"PrepareActors").start();
@@ -227,15 +243,27 @@ public class TestActivity extends Activity {
         File saves=new File(getFilesDir(),"coop");
         if(!saves.isDirectory() && !saves.mkdirs()){message="Não foi possível preparar os saves do co-op.";refresh();return;}
         Rect panel=getWindowManager().getCurrentWindowMetrics().getBounds();
-        String[] env={"GHR_LOCAL_COOP=1","DI_FILL=1","KAMITE_ASPECT="+panel.width()+":"+panel.height(),
+        String[] env={"GHR_LOCAL_COOP=1","DI_FILL=1","DI_TOUCH="+touch,"KAMITE_ASPECT="+panel.width()+":"+panel.height(),
             "KAMITE_UNLOCK_HARD=1","KAMITE_SKIP_INTRO="+(skipIntro?"1":"0"),
             "DI_P1="+skin[0],"DI_P2="+skin[1],"GHR_SPLIT=1","KAMITE_CHARACTER=gene","KAMITE_MC_DIR="+saves.getAbsolutePath(),
             "KAMITE_QUICK_STATE="+new File(saves,"quick.state").getAbsolutePath(),
-            "KAMITE_INTERNAL_RESOLUTION="+scale,"KAMITE_FPS60=1",
+            "KAMITE_INTERNAL_RESOLUTION="+Float.toString(scale/100f),"KAMITE_FPS60=1",
             "KAMITE_GRAPHICS_API="+(gles?"gles":"vulkan"),"KAMITE_DEPTH_OF_FIELD="+(depth?"1":"0"),
             "KAMITE_ISO_PREFETCH=0","KAMITE_ANTI_ALIASING="+(fxaa?"1":"0"),
             "KAMITE_ANISOTROPY="+filtering,"KAMITE_TEXTURE_PRECACHE=0"};
+        ActivityManager manager=getSystemService(ActivityManager.class);
+        ActivityManager.MemoryInfo ram=new ActivityManager.MemoryInfo();
+        manager.getMemoryInfo(ram);
+        if(manager.isLowRamDevice() || ram.lowMemory || ram.totalMem<=6500L*1024*1024){
+            env=Arrays.copyOf(env,env.length+1);
+            env[env.length-1]="DI_SMALL_RAM=1";
+        }
+        if(vertical){
+            env=Arrays.copyOf(env,env.length+1);
+            env[env.length-1]="DI_VERTICAL=1";
+        }
         startActivity(new Intent(this,GHRActivity.class)
+            .putExtra("touch",touch!=0)
             .putExtra(GHRActivity.ARGUMENTS,new String[]{"--iso",iso.getAbsolutePath()})
             .putExtra(GHRActivity.VARIABLES,env));
     }

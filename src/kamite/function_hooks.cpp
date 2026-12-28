@@ -1125,7 +1125,7 @@ namespace kamite
         constexpr uint32_t kFlipChainBuilder = 0x30B870u;
         constexpr uint32_t kFlickerWeight = 0x3C3CCCu;
         const char *scaleValue = std::getenv("KAMITE_INTERNAL_RESOLUTION");
-        const int scale = scaleValue ? std::atoi(scaleValue) : 1;
+        const float scale = scaleValue ? std::strtof(scaleValue,nullptr) : 1.f;
         if (scale <= 1)
             return;
         if (!runtime.hasFunction(kFlipChainBuilder) ||

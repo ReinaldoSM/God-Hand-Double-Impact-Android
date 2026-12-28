@@ -13,6 +13,14 @@ public class GHRActivity extends SDLActivity {
     static final String ARGUMENTS = "arguments"; // the command line TestActivity's button stands for
     static final String VARIABLES = "variables"; // NAME=value, set before the game starts
 
+    private TouchPad pad;
+
+    @Override
+    protected void onPause() {
+        if (pad != null) pad.clear();
+        super.onPause();
+    }
+
     @Override
     protected void onCreate(Bundle state) {
         try {
@@ -27,6 +35,10 @@ public class GHRActivity extends SDLActivity {
             throw new IllegalStateException(e); // never a run with other settings than the button's
         }
         super.onCreate(state);
+        if (!isFinishing() && getIntent().getBooleanExtra("touch", false)) {
+            pad = new TouchPad(this);
+            addContentView(pad, new android.view.ViewGroup.LayoutParams(-1,-1));
+        }
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); // a replay takes no input
     }
 

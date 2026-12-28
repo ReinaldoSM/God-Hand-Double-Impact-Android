@@ -136,7 +136,9 @@
             }
             auto& e=eyes[side];
             float sx=std::sin(e.yaw),sz=std::cos(e.yaw);
-            const float f=e.finishMix, distance=4.16f-.58f*f+.54f*e.back+1.45f*e.demonMix;
+            const float f=e.finishMix;
+            const float closer=di_view::vertical()?0.f:.83f*(1.f-f)*(1.f-e.demonMix);
+            const float distance=4.16f-closer-.58f*f+.54f*e.back+1.45f*e.demonMix;
             const auto actor=actors[side];
             const bool finish=finishing(ram,actor);
             float target[]={e.x+sx*.74f*(1-f)+e.aimX,e.y+1.13f-.20f*f-.30f*e.back+.82f*e.demonMix,e.z+sz*.74f*(1-f)+e.aimZ};

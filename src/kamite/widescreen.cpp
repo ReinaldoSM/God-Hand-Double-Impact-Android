@@ -61,6 +61,7 @@ extern "C" int GetMonitorWidth(int monitor);
 extern "C" int GetMonitorHeight(int monitor);
 #endif
 
+#include "mobile_view.h"
 namespace kamite
 {
     namespace
@@ -160,7 +161,8 @@ namespace kamite
             SET_GPR_U32(ctx, 1, bits);
         }
 
-        void cameraWidth(uint8_t *, R5900Context *ctx, PS2Runtime *) { setAt(ctx, g_camera); }
+        void cameraWidth(uint8_t *, R5900Context *ctx, PS2Runtime *) { setAt(ctx, di_view::splitActive ?
+            asBits(asFloat(g_camera)*(di_view::vertical()?0.5f:2.f)) : g_camera); }
         // classFADE's draw reads the camera's value (0x586B88) as its vertical scale: the PS2's own instead (the wider
         // camera's cut the fade short at 21:9, K Nov 16).
         void fadeScale(uint8_t *, R5900Context *ctx, PS2Runtime *) { ctx->f[4] = asFloat(kCameraWidth); }

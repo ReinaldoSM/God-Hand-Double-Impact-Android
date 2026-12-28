@@ -192,7 +192,7 @@ def sdl_java():
 MODE = os.environ.get("DI_SIGN_MODE", "local")
 if MODE not in ("local", "bridge", "release"):
     fail("Unknown DI_SIGN_MODE")
-ALPHA = 7 if MODE == "bridge" else 8
+ALPHA = 7 if MODE == "bridge" else 10
 
 def dex(work, platform):
     sources = sdl_java() + sorted((ROOT / "tools/android/java").rglob("*.java"))
