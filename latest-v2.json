@@ -1,9 +1,9 @@
 {
-  "versionCode": 11,
-  "version": "Alpha 10",
-  "tag": "android-alpha10",
-  "apk": "Double-Impact-Android-alpha10.apk",
-  "size": 82977891,
-  "sha256": "0e69b17c7bf1ef84f1b4be31c16d407e3d8e1b86adc95f350b7913a9cb945cb3",
-  "notes": "Otimizações para celulares com 6 GB de RAM, divisão vertical ou horizontal, resoluções 0,5× e 0,75× e controles na tela opcionais para P1 ou P2. Instale por cima para manter seus dados."
+  "versionCode": 12,
+  "version": "Alpha 11",
+  "tag": "android-alpha11",
+  "apk": "Double-Impact-Android-alpha11.apk",
+  "size": 82981987,
+  "sha256": "034e64816fcbf3c67fbfd425451ee843aba71e0bc6b5ed40f077e09bf037646b",
+  "notes": "Câmeras mais próximas nas divisões horizontal e vertical. Ajustes de proporção e posição das barras de vida, do radar e do dinheiro em cada tela."
 }
