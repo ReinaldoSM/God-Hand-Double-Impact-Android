@@ -1,5 +1,6 @@
 ﻿// God Hand: Double Impact | Morebs | 2026-12-17 | Modified from God Hand: Rearmed | GPL-3.0
 #include "ghview.h"
+#include "mobile_view.h"
 // Widescreen HUD layouts (see hud_layout.h). Hooks in recomp/kamite.toml (flag "hud2d", always on: the menu
 // detection runs at 4:3 too; the narrowing only when wide):
 //
@@ -145,6 +146,20 @@ namespace kamite::hud
         bool ownNow() { return g_ownClaimed; }
         bool g_wide = false;
         float g_k = 1.0f;
+        // Android presents all 448 rows in each viewport. Scale around the
+        // outside corners, including strip vertices and the radar's gold text.
+        struct MobileHud {
+            float sx,sy,dx,dy;
+            float x(float value)const{return value*sx+dx;}
+            float y(float value)const{return value*sy+dy;}
+        };
+        MobileHud cornerHud(bool right,float width,bool vertical,float k){
+            const float sy=vertical?.76f:1.14f;
+            const float sx=sy*k*(vertical?2.f:.5f);
+            const float inset=width*(vertical?.012f:.019f);
+            return {sx,sy,right?width*(1.f-sx)-inset:inset,right?0.f:448.f*(1.f-sy)};
+        }
+
         float g_edgeShare = 0.0f; // HUD edges: the 16:9 area's edges, as a share of the half width from the centre
         uint64_t g_frame = 0;
 
@@ -474,17 +489,17 @@ namespace kamite::hud
                     // Keep the original lettering and animation about a shared pivot.
                     // Each split view shows rows 112..336 of the NTSC HUD.
                     constexpr float scale = 0.39f;
-                    const float sx = scale * (g_wide ? g_k : 1.f);
+                    const float sx = scale * g_k * (di_view::vertical()?2.f:.5f);
                     const float cx = width - 12.f - 146.f * sx;
                     for (int i=0; i<n; ++i) {
                         const float x = (at(i,0)-offset)/16.f;
                         const float y = (at(i,1)-yOffset)/16.f;
                         put(i,0,offset+int(std::lround(16.f*(cx+(x-width*.5f)*sx))));
-                        put(i,1,yOffset+int(std::lround(16.f*(296.f+(y-224.f)*scale))));
+                        put(i,1,yOffset+int(std::lround(16.f*(352.f+(y-224.f)*scale))));
                     }
                     return; // Already aspect-corrected, independent of the left skull anchor.
                 }
-                int dy = g_inIdTrans && g_idCaller==0x13c18c ? -32 : g_ctx.key==kPlayerBar ? -112 : g_ctx.key==kRoulette ? -28 : (g_ctx.key==kRadar || g_ctx.key==kRadarLetters) ? 112 : g_ctx.key==kMoney ? 110 : 0;
+                int dy = g_inIdTrans && g_idCaller==0x13c18c ? -32 : g_ctx.key==kRoulette ? -28 : 0;
                 if(g_inIdTrans && isBossBarCaller(g_idCaller)){
                     if(std::getenv("GHR_DUO_TEST")){
                         static unsigned draws[2]{};
@@ -494,7 +509,7 @@ namespace kamite::hud
                         for(int i=0;i<n;i++)put(i,0,offset);
                         return;
                     }
-                    dy=verticalBoss?0:112;
+                    dy=0;
                 }
                 if(g_inIdTrans && (g_idCaller==0x146e50 || g_idCaller==0x146e60)){
                     dy=126;
@@ -504,7 +519,7 @@ namespace kamite::hud
                     }
                 }
                 if (dy) for (int i=0;i<n;i++) put(i,1,at(i,1)+dy*16);
-                if(g_ctx.key==kMoney)for(int i=0;i<n;i++)put(i,0,at(i,0)-12*16);
+
             }
             float xs[4], x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f;
             for (int i = 0; i < n; ++i)
@@ -606,6 +621,17 @@ namespace kamite::hud
                         b.x0 = std::min(b.x0, x0), b.x1 = std::max(b.x1, x1), b.y0 = std::min(b.y0, y0), b.y1 = std::max(b.y1, y1);
                     }
                 }
+            }
+            if(ghview::partner && ghview::enabled() && g_ctx.active && !menuNow() && !ownNow()
+               && !(read32(rdram,0x747a84)&0x6a000000u) && x1-x0<.9f*width
+               && (g_ctx.key==kPlayerBar || g_ctx.key==kRadar || g_ctx.key==kRadarLetters || g_ctx.key==kMoney)){
+                const auto h=cornerHud(g_ctx.key!=kPlayerBar,width,di_view::vertical(),g_k);
+                for(int i=0;i<n;++i){
+                    put(i,0,offset+int(std::lround(16.f*h.x(xs[i]))));
+                    put(i,1,yOffset+int(std::lround(16.f*h.y((at(i,1)-yOffset)/16.f))));
+                }
+                drawnAt(h.x(x0),h.x(x1),h.y(y0),h.y(y1));
+                return;
             }
             const float none = std::nanf("");
             if (n >= 2 && x1 - x0 >= 0.9f * width)
@@ -786,7 +812,15 @@ namespace kamite::hud
         {
             if (ghview::partner && ghview::enabled() && g_ctx.active && g_ctx.key==kPlayerBar && !menuNow()) {
                 auto dest=GPR_U32(ctx,29)+0x44u;
-                write32(rdram,dest,read32(rdram,dest)-112u*16u);
+                if(!ownNow() && !(read32(rdram,0x747a84)&0x6a000000u)){
+                    const auto h=cornerHud(false,screenWidth(rdram),di_view::vertical(),g_k);
+                    const int ox=gsOffset(rdram),oy=int(read32(rdram,kScreenYOffset))*16;
+                    const float x=(GPR_S32(ctx,7)-ox)/16.f;
+                    const float y=(int(read32(rdram,dest))-oy)/16.f;
+                    SET_GPR_S32(ctx,7,ox+int(std::lround(h.x(x)*16.f)));
+                    write32(rdram,dest,oy+int(std::lround(h.y(y)*16.f)));
+                    return;
+                }
             }
             if (!g_wide || menuNow() || ownNow())
                 return;
